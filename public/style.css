@@ -3963,3 +3963,244 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   -webkit-text-stroke: 3px #7a1410;
   text-shadow: 0 0 30px #ffd000, 0 0 70px #ff3b00, 0 6px 0 #5a0d00;
 }
+
+/* ---------- Extreme mode: switch, chaos wheel and what it leaves on the table ---------- */
+
+.extreme-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.extreme-toggle .switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.18);
+  transition: background 0.2s;
+}
+
+.extreme-toggle .switch::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.extreme-toggle.on {
+  border-color: #ff4d6d;
+  background: linear-gradient(90deg, rgba(255, 60, 100, 0.28), rgba(255, 170, 0, 0.2));
+  box-shadow: 0 0 18px rgba(255, 60, 100, 0.35);
+}
+
+.extreme-toggle.on .switch {
+  background: linear-gradient(90deg, #ff3c64, #ffaa00);
+}
+
+.extreme-toggle.on .switch::after {
+  transform: translateX(18px);
+}
+
+.extreme-on {
+  margin: 4px 0;
+  text-align: center;
+  font-weight: 800;
+  color: #ff8fa3;
+}
+
+/* the table glows red at the edges while the chaos is on */
+.game.extreme::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  box-shadow: inset 0 0 50px rgba(255, 40, 90, 0.3);
+  animation: extreme-pulse 3s ease-in-out infinite;
+}
+
+@keyframes extreme-pulse {
+  50% { box-shadow: inset 0 0 80px rgba(255, 120, 0, 0.35); }
+}
+
+/* the direction of play: a ring around the pile, its arrows go the way the turn goes */
+.dir-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 0;
+  width: calc(var(--cw) * 2.2);
+  height: calc(var(--cw) * 2.2);
+  margin: calc(var(--cw) * -1.1) 0 0 calc(var(--cw) * -1.1);
+  border: 2px dashed rgba(255, 120, 150, 0.45);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: dir-spin 9s linear infinite;
+}
+
+.dir-ring::before,
+.dir-ring::after {
+  content: '➤';
+  position: absolute;
+  left: 50%;
+  font-size: calc(var(--cw) * 0.28);
+  line-height: 1;
+  color: #ff8fa3;
+  text-shadow: 0 0 8px #ff3c64;
+}
+
+.dir-ring::before { top: 0; transform: translate(-50%, -55%); }
+.dir-ring::after { bottom: 0; transform: translate(-50%, 55%) scaleX(-1); }
+.ccw .dir-ring { animation-direction: reverse; }
+.ccw .dir-ring::before { transform: translate(-50%, -55%) scaleX(-1); }
+.ccw .dir-ring::after { transform: translate(-50%, 55%); }
+.reverse-flip .dir-ring { animation-duration: 0.6s; }
+
+@keyframes dir-spin {
+  to { transform: rotate(360deg); }
+}
+
+.game.reverse-flip .opp-row {
+  animation: reverse-flip 0.9s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes reverse-flip {
+  from { transform: perspective(700px) rotateY(0); }
+  to { transform: perspective(700px) rotateY(360deg); }
+}
+
+/* the upside-down world: the cards on the pile stand on their heads while it lasts
+   (their own rotation, so cards still fly in from the right side) */
+.game.extreme .pile > .card {
+  transition: rotate 0.7s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+
+.game.inverted .pile > .card:not(.fly) {
+  rotate: 180deg;
+}
+
+.game.inverted .pile-info b {
+  color: #d6b4ff;
+  text-shadow: 0 0 10px #7b2ff7;
+}
+
+.game.upside-flip .table {
+  animation: upside-flip 1s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes upside-flip {
+  from { transform: perspective(700px) rotateX(0); }
+  to { transform: perspective(700px) rotateX(360deg); }
+}
+
+/* X-ray: a green scan runs over the table, and the opponents glow while their hands are open */
+.game.xray .opp {
+  outline: 2px solid rgba(80, 255, 160, 0.55);
+  outline-offset: 1px;
+}
+
+.game.xray .opp-cards {
+  filter: drop-shadow(0 0 4px rgba(80, 255, 160, 0.8));
+}
+
+.xray-beam {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 66;
+  height: 90px;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(80, 255, 160, 0.45) 45%, #b6ffd9 50%, rgba(80, 255, 160, 0.45) 55%, transparent);
+  mix-blend-mode: screen;
+  animation: xray-scan 1.2s ease-in-out forwards;
+}
+
+@keyframes xray-scan {
+  from { transform: translateY(-90px); }
+  to { transform: translateY(100vh); }
+}
+
+.fly-card,
+.robin-arrow {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 67;
+  pointer-events: none;
+}
+
+.fly-card {
+  --cw: 40px;
+  width: var(--cw);
+}
+
+.robin-arrow {
+  font-size: 36px;
+  line-height: 1;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.5));
+}
+
+.chaos-wheel .cabinet {
+  background: linear-gradient(180deg, #3a0d4a, #12031a);
+  border-color: #ff4d6d;
+  box-shadow: 0 0 0 3px #6a0a2a, 0 0 40px rgba(255, 60, 120, 0.55), 0 20px 50px rgba(0, 0, 0, 0.6);
+}
+
+.wheel-box {
+  position: relative;
+  flex: none;
+  width: calc(var(--sh) * 1.5);
+  height: calc(var(--sh) * 1.5);
+}
+
+.wheel {
+  position: absolute;
+  inset: 0;
+  border: 3px solid #fff3c4;
+  border-radius: 50%;
+  background: conic-gradient(#ff3c64 0 72deg, #ffaa00 0 144deg, #7b2ff7 0 216deg, #1f9d55 0 288deg, #1e5eff 0 360deg);
+  box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.55);
+  transition: transform 1.4s cubic-bezier(0.15, 0.6, 0.2, 1.02);
+}
+
+.spin .wheel {
+  transform: rotate(var(--to));
+}
+
+.wheel span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-size: calc(var(--sh) * 0.36);
+  line-height: 1;
+  transform: translate(-50%, -50%) rotate(var(--a)) translateY(calc(var(--sh) * -0.44)) rotate(calc(var(--a) * -1));
+}
+
+.wheel-pin {
+  position: absolute;
+  left: 50%;
+  top: -7px;
+  z-index: 1;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 13px solid #fff;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.6));
+}
+
+.chaos-wheel.landed .wheel {
+  animation: wheel-win 0.6s ease-out;
+}
+
+@keyframes wheel-win {
+  30% { box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.55), 0 0 26px #ff4d6d; }
+}

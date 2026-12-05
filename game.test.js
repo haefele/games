@@ -304,7 +304,8 @@ test('random full games always end, conserve every card, and keep the rules', ()
   for (let seed = 1; seed <= 300; seed++) {
     const rng = mulberry32(seed);
     const n = 2 + (seed % 7);
-    const g = new Game(Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}` })), rng);
+    // every other game in Extreme mode, where the chaos wheel moves cards around too
+    const g = new Game(Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}` })), rng, null, { extreme: seed % 2 === 0 });
     const total = g.decks * 52;
     for (const p of g.players) g.setReady(p.id);
     let moves = 0;
@@ -392,4 +393,84 @@ test('face-up and face-down cards keep their place when others are swapped or pl
   g.play('a', [first.id]);
   assert.deepEqual(g.view('a').players[0].up.map((x) => x.slot), [1, 2]);
   assert.deepEqual(g.view('b').players[0].downSlots, [0, 1, 2]);
+});
+
+test('extreme: reverse turns the order of play around', () => {
+  const g = setup([{ hand: [3, 3] }, { hand: [4, 4] }, { hand: [5, 5] }]);
+  g.extreme = true;
+  g.chaosIn = 99;
+  g.spinChaos('reverse');
+  g.play('p0', [g.players[0].hand[0].id]);
+  assert.equal(g.turn, 'p2');
+  g.play('p2', [g.players[2].hand[0].id]);
+  assert.equal(g.turn, 'p1');
+});
+
+test('extreme: the upside-down world lasts one round, then cards go up again', () => {
+  const g = setup([{ hand: [8, 6, 13] }, { hand: [5, 12] }, { hand: [4, 14] }], { pile: [8] });
+  g.extreme = true;
+  g.chaosIn = 99;
+  g.spinChaos('inverted');
+  // lower or equal now; specials still go, and a 9 still asks for lower
+  assert.deepEqual(g.playableIds('p0').map((id) => g.players[0].hand.find((x) => x.id === id).rank).sort(), [6, 8]);
+  assert.equal(canPlayOn(9, [c(14)], true), true);
+  assert.equal(canPlayOn(11, [c(9)], true), false);
+  assert.equal(canPlayOn(3, [c(14), c(2)], true), true);
+  g.play('p0', [g.players[0].hand.find((x) => x.rank === 6).id]);
+  g.play('p1', [g.players[1].hand.find((x) => x.rank === 5).id]);
+  g.play('p2', [g.players[2].hand.find((x) => x.rank === 4).id]);
+  // three turns are over: back to normal, a 13 goes on the 4
+  assert.equal(g.inverted, 0);
+  assert.ok(g.playableIds('p0').includes(g.players[0].hand.find((x) => x.rank === 13).id));
+});
+
+test('extreme: hands are passed on in the order of play', () => {
+  const g = setup([{ hand: [3], up: [5] }, { hand: [4, 4] }, { hand: [6, 6, 6] }, { hand: [], up: [8] }]);
+  g.players[3].place = 1;
+  g.extreme = true;
+  g.spinChaos('reverse');
+  g.spinChaos('handswap');
+  const ranks = (i) => g.players[i].hand.map((x) => x.rank);
+  // backwards: p0 passes to p2, p2 to p1, p1 to p0
+  assert.deepEqual(ranks(0), [4, 4]);
+  assert.deepEqual(ranks(1), [6, 6, 6]);
+  assert.deepEqual(ranks(2), [3]);
+  assert.deepEqual(ranks(3), []);
+});
+
+test('extreme: Robin Hood takes 2 hand cards from the richest and gives them to the poorest', () => {
+  const g = setup([{ hand: [3, 4, 5, 6, 8] }, { hand: [], up: [11] }, { hand: [12, 13] }]);
+  g.extreme = true;
+  g.spinChaos('robin');
+  assert.deepEqual(g.players.map((p) => p.hand.length), [3, 2, 2]);
+  assert.equal(g.chaos.from, 'p0');
+  assert.equal(g.chaos.to, 'p1');
+  assert.ok(g.players[1].hand.every((x) => [3, 4, 5, 6, 8].includes(x.rank)));
+});
+
+test('extreme: X-ray shows everyone the hand cards for one round, never the face-down ones', () => {
+  const g = setup([{ hand: [3, 4], down: [5] }, { hand: [6], down: [8] }]);
+  g.extreme = true;
+  g.chaosIn = 99;
+  g.spinChaos('xray');
+  assert.deepEqual(g.view('p1').players[0].hand.map((x) => x.rank), [3, 4]);
+  assert.equal(g.view('p1').players[0].down, undefined);
+  g.play('p0', [g.players[0].hand[0].id]);
+  g.play('p1', [g.players[1].hand[0].id]);
+  assert.equal(g.view('p1').players[0].hand, undefined);
+});
+
+test('the chaos wheel only spins in Extreme mode, and only on what can change something', () => {
+  const normal = setup([{ hand: [3, 3] }, { hand: [4, 4] }]);
+  normal.chaosIn = 1;
+  normal.play('p0', [normal.players[0].hand[0].id]);
+  assert.equal(normal.chaos, null);
+  for (let k = 0; k < 50; k++) {
+    // one player has no hand cards and nobody holds 3 more than another: no hand swap, no Robin Hood
+    const g = setup([{ hand: [3] }, { hand: [], up: [5] }]);
+    g.extreme = true;
+    g.rng = Math.random;
+    g.spinChaos();
+    assert.ok(['reverse', 'inverted', 'xray'].includes(g.chaos.effect), g.chaos.effect);
+  }
 });

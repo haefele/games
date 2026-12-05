@@ -22,6 +22,7 @@
 //   If no face-up card fits, the player plays one (or several of one rank) anyway and takes them
 //   up together with the pile.
 // - Players without cards are out. The last player left is the Shithead.
+// - Extreme mode: every few turns a chaos wheel spins and really changes the game (CHAOS below).
 
 export const MAX_PLAYERS = 8;
 export const SHINY_CHANCE = 1 / 40;
@@ -45,13 +46,22 @@ export function effectiveTop(pile) {
   return pile.findLast((c) => c.rank !== 7);
 }
 
-export function canPlayOn(rank, pile) {
+// inverted: the chaos wheel's upside-down world, where the next card must be equal or lower
+export function canPlayOn(rank, pile, inverted = false) {
   if (SPECIAL.has(rank)) return true;
   const top = effectiveTop(pile);
   if (!top || top.rank === 2) return true;
   if (top.rank === 9) return rank < 9;
-  return rank >= top.rank;
+  return inverted ? rank <= top.rank : rank >= top.rank;
 }
+
+// What the chaos wheel can land on in Extreme mode:
+// reverse: the order of play turns around.
+// handswap: everyone passes their hand on to the next player.
+// inverted: for one round, cards must be equal or lower.
+// robin: whoever holds the most hand cards gives 2 of them to whoever holds the fewest.
+// xray: for one round, everyone sees all hand cards.
+export const CHAOS = ['reverse', 'handswap', 'inverted', 'robin', 'xray'];
 
 export function shuffle(cards, rng = Math.random) {
   for (let i = cards.length - 1; i > 0; i--) {
@@ -63,9 +73,15 @@ export function shuffle(cards, rng = Math.random) {
 
 export class Game {
   // starter: the last round's Shithead, who opens the next round
-  constructor(players, rng = Math.random, starter = null) {
+  constructor(players, rng = Math.random, starter = null, { extreme = false } = {}) {
     this.rng = rng;
     this.starter = starter;
+    this.extreme = extreme;
+    this.dir = 1;
+    this.inverted = 0; // turns left in the upside-down world
+    this.xray = 0; // turns left with all hands open
+    this.chaos = null;
+    this.chaosIn = this.chaosGap();
     if (players.length < 2 || players.length > MAX_PLAYERS) throw new Error('2 bis 8 Spieler');
     this.decks = players.length > 5 ? 2 : 1;
     const cards = [];
@@ -104,6 +120,14 @@ export class Game {
     this.felt = 'vegas';
     this.slot = null;
     this.seq = 0;
+  }
+
+  chaosGap() {
+    return 4 + Math.floor(this.rng() * 4);
+  }
+
+  fits(rank) {
+    return canPlayOn(rank, this.pile, this.inverted > 0);
   }
 
   // Entries about moves carry who made them and with which cards, so clients can animate them.
@@ -175,12 +199,12 @@ export class Game {
     const p = this.player(id);
     const zone = this.zone(p);
     if (zone === 'down' || this.mustTakeUp(p)) return p[zone].map((c) => c.id);
-    return p[zone].filter((c) => canPlayOn(c.rank, this.pile)).map((c) => c.id);
+    return p[zone].filter((c) => this.fits(c.rank)).map((c) => c.id);
   }
 
   // Playing face-up cards and none fits: one of them must go up together with the pile.
   mustTakeUp(p) {
-    return this.zone(p) === 'up' && !p.up.some((c) => canPlayOn(c.rank, this.pile));
+    return this.zone(p) === 'up' && !p.up.some((c) => this.fits(c.rank));
   }
 
   canPickUp(id) {
@@ -201,7 +225,7 @@ export class Game {
       if (cards.length !== 1) throw new Error('Nur eine verdeckte Karte auf einmal');
       const [card] = cards;
       p.down = p.down.filter((c) => c !== card);
-      if (!canPlayOn(card.rank, this.pile)) {
+      if (!this.fits(card.rank)) {
         const count = this.pile.length + 1;
         p.hand.push(...this.pile, card);
         this.pile = [];
@@ -220,7 +244,7 @@ export class Game {
         this.advance();
         return;
       }
-      if (!canPlayOn(cards[0].rank, this.pile)) throw new Error('Die Karte passt nicht auf den Stapel');
+      if (!this.fits(cards[0].rank)) throw new Error('Die Karte passt nicht auf den Stapel');
       p[zone] = p[zone].filter((c) => !cards.includes(c));
     }
 
@@ -329,9 +353,51 @@ export class Game {
   advance() {
     const n = this.players.length;
     let i = this.players.findIndex((p) => p.id === this.turn);
-    do i = (i + 1) % n;
+    do i = (i + this.dir + n) % n;
     while (this.players[i].place !== null || this.players[i].left);
     this.turn = this.players[i].id;
+    if (!this.extreme) return;
+    if (this.inverted) this.inverted--;
+    if (this.xray) this.xray--;
+    if (--this.chaosIn <= 0) this.spinChaos();
+  }
+
+  // The chaos wheel only lands on what changes something right now.
+  spinChaos(effect) {
+    this.chaosIn = this.chaosGap();
+    const active = this.active();
+    const counts = active.map((p) => p.hand.length);
+    const options = CHAOS.filter((e) => {
+      if (e === 'handswap') return counts.every((c) => c > 0); // nobody may run out of cards by it
+      if (e === 'robin') return Math.max(...counts) >= Math.min(...counts) + 3;
+      return true;
+    });
+    effect ??= options[Math.floor(this.rng() * options.length)];
+    const chaos = { effect };
+    if (effect === 'reverse') this.dir = -this.dir;
+    if (effect === 'inverted') this.inverted = active.length;
+    if (effect === 'xray') this.xray = active.length;
+    if (effect === 'handswap') {
+      // in the order of play: everyone gets the hand of the one before them
+      const ring = this.dir > 0 ? active : active.toReversed();
+      const hands = ring.map((p) => p.hand);
+      ring.forEach((p, i) => (p.hand = hands[(i - 1 + ring.length) % ring.length]));
+      chaos.ring = ring.map((p) => p.id);
+    }
+    if (effect === 'robin') {
+      const most = Math.max(...counts);
+      const fewest = Math.min(...counts);
+      const pick = (list) => list[Math.floor(this.rng() * list.length)];
+      const rich = pick(active.filter((p) => p.hand.length === most));
+      const poor = pick(active.filter((p) => p.hand.length === fewest));
+      const given = shuffle([...rich.hand], this.rng).slice(0, 2);
+      rich.hand = rich.hand.filter((c) => !given.includes(c));
+      poor.hand.push(...given);
+      chaos.from = rich.id;
+      chaos.to = poor.id;
+    }
+    this.addLog(`🎡 Chaos-Rad: ${effect}`, 'chaos');
+    this.chaos = { seq: this.seq, ...chaos };
   }
 
   view(viewerId) {
@@ -348,6 +414,11 @@ export class Game {
       burned: this.burned,
       lastBurn: this.lastBurn ?? null,
       felt: this.felt,
+      extreme: this.extreme,
+      dir: this.dir,
+      inverted: this.inverted,
+      xray: this.xray,
+      chaos: this.chaos,
       shitheadCards: this.shitheadCards ?? 0,
       slot: this.slot,
       shithead: this.shithead,
@@ -359,6 +430,7 @@ export class Game {
         up: p.up,
         downCount: p.down.length,
         downSlots: p.down.map((c, i) => c.slot ?? i),
+        ...(this.xray > 0 && { hand: p.hand }),
         ...(reveal && { hand: p.hand, down: p.down }),
         ready: p.ready,
         place: p.place,

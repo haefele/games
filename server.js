@@ -140,6 +140,7 @@ const BOT_NAMES = ['Robo-Rudi', 'Blech-Bernd', 'Chip-Charlotte', 'Byte-Benno', '
 const BOT_DELAY = 1500; // plus up to 0.8 s, so bots feel like people thinking
 // how long the bomb falls before a burn explodes (BOMB in public/app.js); bots wait for it
 const BOMB_BUILDUP = { ten: 1800, four: 3200, mega: 4000 };
+const CHAOS_SPIN = 2600; // the chaos wheel spins and its effect plays out (wheel in public/app.js)
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 function newCode() {
@@ -189,6 +190,7 @@ function broadcast(room) {
       hostId: room.hostId,
       round: room.round,
       lastShithead: room.lastShithead ?? null,
+      extreme: !!room.extreme,
       players: room.players.map((q) => ({ id: q.id, name: q.name, connected: !!q.ws || !!q.bot, bot: !!q.bot })),
       game,
       ...personal(p.ws, humans),
@@ -205,6 +207,9 @@ function scheduleBots(room) {
   const burnSeq = g.lastBurn?.seq ?? 0;
   const afterBurn = burnSeq && burnSeq !== room.botBurnSeq ? g.lastBurn.kind : null;
   room.botBurnSeq = burnSeq;
+  const chaosSeq = g.chaos?.seq ?? 0;
+  const afterChaos = chaosSeq && chaosSeq !== room.botChaosSeq;
+  room.botChaosSeq = chaosSeq;
   if (room.botTimer) return;
   const isBot = (id) => room.players.some((q) => q.id === id && q.bot);
   const due =
@@ -219,7 +224,7 @@ function scheduleBots(room) {
       console.error('Bot-Fehler', err);
     }
     broadcast(room);
-  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? BOMB_BUILDUP[afterBurn] : 0));
+  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? BOMB_BUILDUP[afterBurn] : 0) + (afterChaos ? CHAOS_SPIN : 0));
 }
 
 function botStep(room) {
@@ -324,8 +329,13 @@ function handle(ws, msg) {
       if (game && game.phase !== 'over') return;
       if (room.players.length < 2) throw new Error('Mindestens 2 Spieler nötig');
       // new seats every round; the last Shithead opens it
-      room.game = new Game(shuffle([...room.players]), Math.random, room.lastShithead);
+      room.game = new Game(shuffle([...room.players]), Math.random, room.lastShithead, { extreme: !!room.extreme });
       room.round++;
+      break;
+    case 'extreme':
+      // takes effect with the next round
+      if (!isHost) throw new Error('Nur der Host kann den Modus wählen');
+      room.extreme = !!msg.on;
       break;
     case 'addbot': {
       if (!isHost) throw new Error('Nur der Host kann Bots hinzufügen');
