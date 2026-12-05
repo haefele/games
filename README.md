@@ -8,7 +8,7 @@ npm start      # http://localhost:3000 (Port über $PORT)
 npm test
 ```
 
-Einer erstellt einen Raum und teilt den Link oder den 4-stelligen Code, die anderen treten bei. Jeder bekommt einen zufälligen Standardnamen, und der Host kann Bots hinzufügen, die auf dem Server mitspielen. Jeder Browser bekommt beim ersten Besuch eine eigene Spieler-ID (ein geheimer Schlüssel im `localStorage`, der Server leitet die ID daraus ab). Damit kommt man über den Raum-Link, nach dem Neuladen oder nach einem Verbindungsabbruch automatisch auf seinen Platz zurück.
+Einer erstellt einen Raum und teilt den Link oder den 4-stelligen Code, die anderen treten bei. Jeder bekommt einen zufälligen Standardnamen, und der Host kann Bots hinzufügen, die auf dem Server mitspielen. Das erste Spiel startet der Host, danach kann jeder am Tisch die nächste Runde starten. Jeder Browser bekommt beim ersten Besuch eine eigene Spieler-ID (ein geheimer Schlüssel im `localStorage`, der Server leitet die ID daraus ab). Damit kommt man über den Raum-Link, nach dem Neuladen oder nach einem Verbindungsabbruch automatisch auf seinen Platz zurück.
 
 ## Regeln
 

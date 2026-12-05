@@ -317,8 +317,10 @@ function handle(ws, msg) {
   if (['swap', 'ready', 'play', 'pickup'].includes(msg.t) && !game) throw new Error('Kein Spiel aktiv');
   switch (msg.t) {
     case 'start':
-      if (!isHost) throw new Error('Nur der Host kann starten');
-      if (game && game.phase !== 'over') throw new Error('Das Spiel läuft schon');
+      // the host starts the first game; after that anyone can deal the next round, and when two
+      // press at once, the second press finds the round already running
+      if (!game && !isHost) throw new Error('Nur der Host kann starten');
+      if (game && game.phase !== 'over') return;
       if (room.players.length < 2) throw new Error('Mindestens 2 Spieler nötig');
       // new seats every round; the last Shithead opens it
       room.game = new Game(shuffle([...room.players]), Math.random, room.lastShithead);

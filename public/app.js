@@ -481,7 +481,7 @@ function statusText(g, me) {
   if (g.phase === 'over') {
     const sh = g.players.find((p) => p.id === g.shithead);
     const text = sh ? (sh.id === state.you ? '💩 Du bist der Shithead!' : `💩 ${esc(sh.name)} ist der Shithead`) : 'Runde vorbei';
-    return { text, sub: state.hostId === state.you ? '' : 'Warte auf den Host für die nächste Runde…' };
+    return { text };
   }
   if (!me) return { text: `${turnPlayer ? esc(turnPlayer.name) + ' ist dran' : ''}`, sub: 'Du schaust zu – nächste Runde bist du dabei' };
   if (g.turn !== state.you) {
@@ -507,7 +507,7 @@ function gameHTML() {
   const swapping = g.phase === 'swap' && me && !me.ready;
   // after a round everyone stays at the table, cards open, and can keep fiddling; the host deals again
   const over = g.phase === 'over' && !finalePending && !bombBusy() && !finaleBusy()
-    ? `${state.hostId === state.you ? `<button class="btn primary big" data-act="start" ${state.players.length < 2 ? 'disabled' : ''}>Neue Runde</button>` : ''}<button class="btn side" data-act="stats" aria-label="Statistik">📊</button>`
+    ? `<button class="btn primary big" data-act="start" ${state.players.length < 2 ? 'disabled' : ''}>Neue Runde</button><button class="btn side" data-act="stats" aria-label="Statistik">📊</button>`
     : '';
 
   const cardCls = (c, zone) => {
