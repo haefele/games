@@ -74,8 +74,18 @@ function connect() {
   };
 }
 
+// The game runs in an Amp orb, which pauses about 20 minutes after its last HTTP request; the
+// WebSocket alone does not count. While someone has the game open, a tiny request every few
+// minutes keeps it awake; when everyone is gone it pauses, and the next visit wakes it again.
+function stayAwake() {
+  if (document.visibilityState === 'visible') fetch('/icon.svg', { method: 'HEAD', cache: 'no-store' }).catch(() => {});
+}
+setInterval(stayAwake, 5 * 60_000);
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') connect();
+  if (document.visibilityState !== 'visible') return;
+  stayAwake();
+  connect();
 });
 
 function send(msg) {
