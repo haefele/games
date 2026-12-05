@@ -34,6 +34,7 @@ let matchHistory = []; // finished rounds, oldest first: in a room those everyon
 let seen = { round: null, seq: 0, burn: 0, slot: 0, chaos: 0 };
 let slotPending = null;
 let chaosPending = null;
+let cursed = null; // the pile the chaos wheel's curse takes away, still shown while the wheel spins
 let shinySeen = new Set();
 let ceremonyPending = false;
 let finalePending = false;
@@ -174,6 +175,7 @@ function onState(msg) {
       const crowned = !fresh && msg.players.find((p) => p.id === msg.lastShithead);
       if (crowned) toast(`💩 ${crowned.name} trägt die Krone der Schande`, 'pickup');
       shinySeen = new Set();
+      cursed = null;
       prevPileIds = new Set(fresh ? g.pile.map((c) => c.id) : []);
     }
     // Moves are shown by animations, not text; a burn first drops a bomb on the pile.
@@ -202,6 +204,7 @@ function onState(msg) {
     if (g.chaos && g.chaos.seq > seen.chaos) {
       seen.chaos = g.chaos.seq;
       chaosPending = g.chaos;
+      if (g.chaos.effect === 'curse') cursed = g.chaos.cards;
     }
     if (g.phase === 'over' && prev?.game?.phase === 'play' && prev.round === msg.round) ceremonyPending = finalePending = true;
     for (const c of [...(g.me?.hand ?? []), ...(g.me?.up ?? [])]) {
@@ -436,7 +439,8 @@ function slotsHTML(down, up, opts = {}) {
   // opts.open: the face-down cards are shown face up (to players who are out)
   const at = (cards, i) => cards.find((c, j) => (c.slot ?? j) === i);
   let html = '';
-  for (let i = 0; i < 3; i++) {
+  const spots = Math.max(3, ...[...down, ...up].map((c, j) => (c.slot ?? j) + 1));
+  for (let i = 0; i < spots; i++) {
     const d = at(down, i);
     const u = at(up, i);
     html += `<div class="slot ${d || u ? '' : 'played'}">
@@ -471,7 +475,7 @@ function pileHTML(g) {
   // Cards of the same rank on top are fanned out so several cards played together are visible.
   // While the bomb is falling, the doomed cards are still lying there.
   const waiting = burning && Date.now() < burning.boomAt;
-  const shown = waiting ? [...burning.cards, ...g.pile] : g.pile;
+  const shown = [...(waiting ? burning.cards : []), ...(cursed ?? []), ...g.pile];
   let run = 0;
   while (run < shown.length && shown[shown.length - 1 - run].rank === shown.at(-1).rank) run++;
   // what counts towards four of a kind: the same rank on top, looking through 7s (as in game.js)
@@ -725,7 +729,7 @@ function sheetHTML() {
         <li><b>Vier Gleiche</b> oben auf dem Stapel sprengen ihn ebenfalls. Du bist nochmal dran und ziehst erst am Ende deines Zugs nach.</li>
       </ul>
       <p><b>Shiny-Karten ✨</b> tauchen selten auf, mindestens eine pro Spiel. Sie glänzen nur und spielen sich wie normale Karten. Jede, die du auf die Hand bekommst, offen vor dir liegen hast oder spielst, landet in deinem <b>Shinydex</b>.</p>
-      <p><b>Extreme-Modus 🎡:</b> Alle paar Züge dreht sich das Chaos-Rad: 🔄 Die Richtung dreht sich um. 🤝 Alle geben ihre Handkarten an den Nächsten weiter. 🙃 Eine Runde lang gleich oder <i>niedriger</i> legen. 🏹 Robin Hood: Wer die meisten Handkarten hat, gibt 2 davon dem, der die wenigsten hat. 👀 Eine Runde lang sieht jeder alle Handkarten.</p>
+      <p><b>Extreme-Modus 🎡:</b> Alle paar Züge dreht sich das Chaos-Rad: 🔄 Die Richtung dreht sich um. 🤝 Alle geben ihre Handkarten an den Nächsten weiter. 🙃 Eine Runde lang gleich oder <i>niedriger</i> legen. 🏹 Robin Hood: Wer die meisten Handkarten hat, gibt 2 davon dem, der die wenigsten hat. 👀 Eine Runde lang sieht jeder alle Handkarten. 🎁 Jemand bekommt eine zusätzliche verdeckte Karte. ☠️ Fluch: Der Stapel geht an ein zufälliges Opfer. 🔀 Seelentausch: Zwei tauschen alle ihre Karten. 🌪️ Alle Handkarten werden neu gemischt und verteilt. ⛔ Wer dran wäre, setzt aus.</p>
       <p><b>Nichts passt?</b> Dann musst du den ganzen Stapel aufnehmen. Freiwillig aufnehmen darfst du ihn auch.</p>
       <p><b>Endspiel:</b> Ist Hand und Talon leer, spielst du deine offenen Karten, danach blind die verdeckten – eine pro Zug. Passt keine offene Karte, legst du trotzdem eine (oder mehrere gleiche) und nimmst sie mit dem Stapel auf. Passt die aufgedeckte verdeckte Karte nicht, nimmst du sie ebenso mit dem Stapel auf.</p>
       <button class="btn primary" data-act="close">Alles klar</button>
@@ -2214,7 +2218,14 @@ const CHAOS_FX = {
   inverted: ['🙃', 'Verkehrte Welt!', 'Eine Runde: gleich oder niedriger'],
   robin: ['🏹', 'Robin Hood!', 'Die Reichen zahlen'],
   xray: ['👀', 'Röntgenblick!', 'Eine Runde lang alles offen'],
+  secret: ['🎁', 'Geheimkarte!', (c) => `Eine verdeckte mehr für ${who(c.to, 'dich')}`],
+  curse: ['☠️', 'Fluch!', (c) => `Der Stapel geht an ${who(c.to, 'dich')}`],
+  soulswap: ['🔀', 'Seelentausch!', (c) => `${who(c.a, 'Du')} ⇄ ${who(c.b, 'du')}: alles getauscht`],
+  tornado: ['🌪️', 'Tornado!', 'Alle Handkarten neu gemischt'],
+  skip: ['⛔', 'Aussetzen!', (c) => (c.skipped === state.you ? 'Du musst aussetzen' : `${who(c.skipped)} muss aussetzen`)],
 };
+const WHEEL_COLORS = ['#ff3c64', '#ffaa00', '#7b2ff7', '#1f9d55', '#1e5eff', '#e83e8c', '#14a3b8', '#fd7e14', '#6f42c1', '#20c997'];
+const who = (id, me) => (id === state.you ? me : esc(state.players.find((p) => p.id === id)?.name ?? '?'));
 const CHAOS_SPIN_S = 1.4; // the bots wait for it (CHAOS_SPIN in server.js)
 
 function chaosWheel(chaos) {
@@ -2224,9 +2235,11 @@ function chaosWheel(chaos) {
   const el = document.createElement('div');
   el.className = 'slot-machine chaos-wheel';
   placeInGap(el);
-  const [icon, title, sub] = CHAOS_FX[chaos.effect];
+  const [icon, title, quip] = CHAOS_FX[chaos.effect];
+  const sub = typeof quip === 'function' ? quip(chaos) : quip;
+  const colors = names.map((n, i) => `${WHEEL_COLORS[i % WHEEL_COLORS.length]} ${i * seg}deg ${(i + 1) * seg}deg`).join(', ');
   el.innerHTML = `<div class="cabinet">
-    <div class="wheel-box"><div class="wheel" style="--to:${360 * 4 - (k + 0.5) * seg}deg">
+    <div class="wheel-box"><div class="wheel" style="--to:${360 * 4 - (k + 0.5) * seg}deg;background:conic-gradient(${colors})">
       ${names.map((n, i) => `<span style="--a:${(i + 0.5) * seg}deg">${CHAOS_FX[n][0]}</span>`).join('')}
     </div><i class="wheel-pin"></i></div>
     <div class="slot-text">
@@ -2250,6 +2263,8 @@ function chaosWheel(chaos) {
 
 // What the wheel did, shown on the table: cards fly between seats, the table turns around.
 function chaosEffect(chaos) {
+  const held = cursed;
+  cursed = null;
   const game = app.querySelector('.game');
   if (!game) return;
   const pile = centerOf(app.querySelector('.pile'));
@@ -2301,6 +2316,70 @@ function chaosEffect(chaos) {
       }, 420);
     }
   }
+  if (chaos.effect === 'secret') {
+    // from the deck, or back from the burned cards
+    const from = centerOf(app.querySelector(chaos.fromDeck ? '.deck' : '.topbar .chip'));
+    const to = seatOf(chaos.to);
+    if (from && to) flyBetween(from, to, 1, 0);
+    setTimeout(() => {
+      const seat = seatEl(chaos.to);
+      if (seat) restartClass(seat, 'gulp', 500);
+      if (to) burst(to.x, to.y, ['🎁', '❓'], 8, 70);
+    }, 650);
+    [880, 660, 990].forEach((f, i) => blip(f, 0.15, 'triangle', i * 0.1, 0.12));
+  }
+  if (chaos.effect === 'curse') {
+    // the pile that stayed on the table during the spin is sucked into the victim's hand
+    render();
+    lastPlay = null;
+    if (held?.length) animatePickup({ by: chaos.to, count: chaos.count, pile: held });
+    const to = seatOf(chaos.to);
+    if (to) setTimeout(() => burst(to.x, to.y, ['☠️', '💀'], 10, 90), 500);
+    sweep(220, 55, 1.1, 'sawtooth', 0.18);
+    if (chaos.to === state.you) navigator.vibrate?.([200, 80, 200]);
+  }
+  if (chaos.effect === 'soulswap') {
+    flyCards(chaos.a, chaos.b, 4, 0);
+    flyCards(chaos.b, chaos.a, 4, 0);
+    for (const id of [chaos.a, chaos.b]) {
+      const seat = seatEl(id);
+      if (seat) restartClass(seat, 'soul-spin', 900);
+    }
+    sweep(400, 1600, 0.4, 'sine', 0.15);
+    sweep(1600, 400, 0.4, 'sine', 0.15, 0.4);
+  }
+  if (chaos.effect === 'tornado' && pile) {
+    // every hand is sucked into the whirl over the pile and spat out again
+    const hands = state.game.players.filter((p) => !p.place && !p.left && (p.id === state.you ? state.game.me?.hand.length : p.handCount));
+    for (const p of hands) {
+      const at = seatOf(p.id);
+      if (!at) continue;
+      flyBetween(at, pile, 3, 0);
+      flyBetween(pile, at, 3, 750);
+      setTimeout(() => {
+        const seat = seatEl(p.id);
+        if (seat) restartClass(seat, 'gulp', 500);
+      }, 1500);
+    }
+    restartClass(game, 'tornado', 1400);
+    noiseBurst(1.4, 0.12, 500, 0.5);
+    whoosh();
+  }
+  if (chaos.effect === 'skip') {
+    const at = seatOf(chaos.skipped);
+    const seat = seatEl(chaos.skipped);
+    if (at) {
+      const stamp = document.createElement('div');
+      stamp.className = 'skip-stamp';
+      stamp.textContent = '⛔';
+      stamp.style.cssText = `left:${at.x}px;top:${at.y}px`;
+      document.body.append(stamp);
+      setTimeout(() => stamp.remove(), 1500);
+    }
+    if (seat) setTimeout(() => restartClass(seat, 'shamed', 1800), 250);
+    blip(110, 0.45, 'square', 0.2, 0.18);
+    if (chaos.skipped === state.you) navigator.vibrate?.([120, 60, 120]);
+  }
   if (pile) burst(pile.x, pile.y, [CHAOS_FX[chaos.effect][0]], 8, 110);
 }
 
@@ -2309,6 +2388,14 @@ function flyCards(fromId, toId, n, delay) {
   const from = seatOf(fromId);
   const to = seatOf(toId);
   if (!from || !to) return;
+  flyBetween(from, to, n, delay);
+  setTimeout(() => {
+    const seat = seatEl(toId);
+    if (seat) restartClass(seat, 'gulp', 500);
+  }, delay + 650 + (n - 1) * 70);
+}
+
+function flyBetween(from, to, n, delay) {
   for (let k = 0; k < n; k++) {
     const card = document.createElement('div');
     card.className = 'fly-card';
@@ -2326,10 +2413,6 @@ function flyCards(fromId, toId, n, delay) {
     );
     anim.onfinish = () => card.remove();
   }
-  setTimeout(() => {
-    const seat = seatEl(toId);
-    if (seat) restartClass(seat, 'gulp', 500);
-  }, delay + 650 + (n - 1) * 70);
 }
 
 function restartClass(el, cls, ms) {
@@ -2747,13 +2830,27 @@ function animatePickup(m) {
 
 // Someone tapped someone else's seat: a finger flies from the poker to the poked and jabs.
 // The poked one gets it big: their side bounces, the screen wobbles, the phone buzzes.
+// Poking the same one again and again: every poke of a streak comes from another side.
+const POKE_SIDES = [0, 140, -140, 70, -70, 180, 105, -105];
+let pokeStreak = { to: null, at: 0, n: 0 };
+
 function poke(to, from) {
   const target = seatOf(to);
-  const origin = seatOf(from) ?? { x: innerWidth / 2, y: -40 };
+  const seatOrigin = seatOf(from) ?? { x: innerWidth / 2, y: -40 };
   const me = to === state.you;
   if (!target) return;
   // on my own screen the finger aims at the middle of my cards
   const at = me ? { x: innerWidth / 2, y: (centerOf(app.querySelector('.mine')) ?? target).y - 30 } : target;
+  const now = Date.now();
+  pokeStreak = { to, at: now, n: pokeStreak.to === to && now - pokeStreak.at < 2500 ? pokeStreak.n + 1 : 0 };
+  const turn = (POKE_SIDES[pokeStreak.n % POKE_SIDES.length] * Math.PI) / 180;
+  const vx = seatOrigin.x - at.x;
+  const vy = seatOrigin.y - at.y;
+  const reach = pokeStreak.n ? Math.max(Math.hypot(vx, vy), 180) / (Math.hypot(vx, vy) || 1) : 1;
+  const origin = {
+    x: at.x + (vx * Math.cos(turn) - vy * Math.sin(turn)) * reach,
+    y: at.y + (vx * Math.sin(turn) + vy * Math.cos(turn)) * reach,
+  };
   const angle = (Math.atan2(at.y - origin.y, at.x - origin.x) * 180) / Math.PI;
   const len = Math.hypot(at.x - origin.x, at.y - origin.y) || 1;
   const finger = document.createElement('div');

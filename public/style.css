@@ -4149,6 +4149,11 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.5));
 }
 
+/* uses its full width instead of squeezing the text into a narrow column */
+.chaos-wheel .slot-text {
+  width: max-content;
+}
+
 .chaos-wheel .cabinet {
   background: linear-gradient(180deg, #3a0d4a, #12031a);
   border-color: #ff4d6d;
@@ -4158,8 +4163,8 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
 .wheel-box {
   position: relative;
   flex: none;
-  width: calc(var(--sh) * 1.5);
-  height: calc(var(--sh) * 1.5);
+  width: calc(var(--sh) * 1.7);
+  height: calc(var(--sh) * 1.7);
 }
 
 .wheel {
@@ -4167,7 +4172,6 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   inset: 0;
   border: 3px solid #fff3c4;
   border-radius: 50%;
-  background: conic-gradient(#ff3c64 0 72deg, #ffaa00 0 144deg, #7b2ff7 0 216deg, #1f9d55 0 288deg, #1e5eff 0 360deg);
   box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.55);
   transition: transform 1.4s cubic-bezier(0.15, 0.6, 0.2, 1.02);
 }
@@ -4180,9 +4184,9 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   position: absolute;
   left: 50%;
   top: 50%;
-  font-size: calc(var(--sh) * 0.36);
+  font-size: calc(var(--sh) * 0.27);
   line-height: 1;
-  transform: translate(-50%, -50%) rotate(var(--a)) translateY(calc(var(--sh) * -0.44)) rotate(calc(var(--a) * -1));
+  transform: translate(-50%, -50%) rotate(var(--a)) translateY(calc(var(--sh) * -0.58)) rotate(calc(var(--a) * -1));
 }
 
 .wheel-pin {
@@ -4203,4 +4207,44 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
 
 @keyframes wheel-win {
   30% { box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.55), 0 0 26px #ff4d6d; }
+}
+
+/* soul swap: the two seats spin around each other's cards */
+.opp.soul-spin,
+.mine.soul-spin {
+  animation: soul-spin 0.9s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes soul-spin {
+  50% { filter: hue-rotate(180deg) brightness(1.3); }
+  to { transform: perspective(700px) rotateY(360deg); }
+}
+
+/* tornado: the table whirls */
+.game.tornado .table {
+  animation: tornado 1.4s cubic-bezier(0.5, 0, 0.3, 1);
+}
+
+@keyframes tornado {
+  40% { transform: rotate(200deg) scale(0.75); filter: blur(1px); }
+  to { transform: rotate(360deg); }
+}
+
+/* skip: a big stop sign is stamped on the skipped seat */
+.skip-stamp {
+  position: fixed;
+  z-index: 67;
+  font-size: 64px;
+  line-height: 1;
+  pointer-events: none;
+  translate: -50% -50%;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.5));
+  animation: skip-stamp 1.5s cubic-bezier(0.2, 1.4, 0.4, 1) forwards;
+}
+
+@keyframes skip-stamp {
+  0% { transform: scale(3) rotate(-30deg); opacity: 0; }
+  15% { transform: scale(1) rotate(-12deg); opacity: 1; }
+  75% { transform: scale(1) rotate(-12deg); opacity: 1; }
+  100% { transform: scale(0.8) rotate(-12deg); opacity: 0; }
 }

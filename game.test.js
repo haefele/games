@@ -398,8 +398,8 @@ test('face-up and face-down cards keep their place when others are swapped or pl
 test('extreme: reverse turns the order of play around', () => {
   const g = setup([{ hand: [3, 3] }, { hand: [4, 4] }, { hand: [5, 5] }]);
   g.extreme = true;
-  g.chaosIn = 99;
   g.spinChaos('reverse');
+  g.chaosIn = 99; // no other spin in between
   g.play('p0', [g.players[0].hand[0].id]);
   assert.equal(g.turn, 'p2');
   g.play('p2', [g.players[2].hand[0].id]);
@@ -409,8 +409,8 @@ test('extreme: reverse turns the order of play around', () => {
 test('extreme: the upside-down world lasts one round, then cards go up again', () => {
   const g = setup([{ hand: [8, 6, 13] }, { hand: [5, 12] }, { hand: [4, 14] }], { pile: [8] });
   g.extreme = true;
-  g.chaosIn = 99;
   g.spinChaos('inverted');
+  g.chaosIn = 99; // no other spin in between
   // lower or equal now; specials still go, and a 9 still asks for lower
   assert.deepEqual(g.playableIds('p0').map((id) => g.players[0].hand.find((x) => x.id === id).rank).sort(), [6, 8]);
   assert.equal(canPlayOn(9, [c(14)], true), true);
@@ -451,8 +451,8 @@ test('extreme: Robin Hood takes 2 hand cards from the richest and gives them to 
 test('extreme: X-ray shows everyone the hand cards for one round, never the face-down ones', () => {
   const g = setup([{ hand: [3, 4], down: [5] }, { hand: [6], down: [8] }]);
   g.extreme = true;
-  g.chaosIn = 99;
   g.spinChaos('xray');
+  g.chaosIn = 99; // no other spin in between
   assert.deepEqual(g.view('p1').players[0].hand.map((x) => x.rank), [3, 4]);
   assert.equal(g.view('p1').players[0].down, undefined);
   g.play('p0', [g.players[0].hand[0].id]);
@@ -466,11 +466,64 @@ test('the chaos wheel only spins in Extreme mode, and only on what can change so
   normal.play('p0', [normal.players[0].hand[0].id]);
   assert.equal(normal.chaos, null);
   for (let k = 0; k < 50; k++) {
-    // one player has no hand cards and nobody holds 3 more than another: no hand swap, no Robin Hood
+    // one player has no hand cards and nobody holds 3 more than another: no hand swap, no Robin Hood;
+    // no deck and nothing burned: no secret card; an empty pile: no curse
     const g = setup([{ hand: [3] }, { hand: [], up: [5] }]);
     g.extreme = true;
     g.rng = Math.random;
     g.spinChaos();
-    assert.ok(['reverse', 'inverted', 'xray'].includes(g.chaos.effect), g.chaos.effect);
+    // and only one player holds hand cards: no tornado
+    assert.ok(['reverse', 'inverted', 'xray', 'soulswap', 'skip'].includes(g.chaos.effect), g.chaos.effect);
   }
+});
+
+test('extreme: a secret card goes to the first free spot, from the deck or else from the burned cards', () => {
+  const g = setup([{ hand: [3], down: [5, 6, 8] }, { hand: [4] }], { deck: [11] });
+  g.players[0].down.forEach((x, i) => (x.slot = i));
+  g.extreme = true;
+  g.rng = () => 0; // always the first player
+  g.spinChaos('secret');
+  const p = g.players[0];
+  assert.equal(g.deck.length, 0);
+  assert.deepEqual(p.down.map((x) => [x.rank, x.slot]), [[5, 0], [6, 1], [8, 2], [11, 3]]);
+  assert.equal(g.view('p1').players[0].downCount, 4);
+  assert.equal(g.view('p0').me.down.at(-1).rank, undefined, 'even the owner does not see it');
+  // the deck is empty: a burned card comes back, under a new id
+  g.pile = [c(4), c(10)];
+  g.turn = 'p1';
+  g.players[1].hand.push(c(10));
+  g.play('p1', [g.players[1].hand.at(-1).id]);
+  assert.equal(g.burned, 3);
+  const ids = new Set(g.graveyard.map((x) => x.id));
+  g.spinChaos('secret');
+  assert.equal(g.burned, 2);
+  assert.equal(g.players[0].down.length, 5);
+  assert.ok(!ids.has(g.players[0].down.at(-1).id));
+});
+
+test('extreme: the curse drops the whole pile on someone, soul swap swaps everything', () => {
+  const g = setup([{ hand: [3], up: [13], down: [5] }, { hand: [4, 4], up: [12], down: [6, 8] }], { pile: [9, 7, 2] });
+  g.extreme = true;
+  g.rng = () => 0.99; // always the last player
+  g.spinChaos('curse');
+  assert.equal(g.pile.length, 0);
+  assert.deepEqual(g.players[1].hand.map((x) => x.rank), [4, 4, 9, 7, 2]);
+  assert.deepEqual([g.chaos.to, g.chaos.count], ['p1', 3]);
+  g.rng = () => 0;
+  g.spinChaos('soulswap');
+  assert.deepEqual(g.players[0].hand.map((x) => x.rank), [4, 4, 9, 7, 2]);
+  assert.deepEqual(g.players[0].down.map((x) => x.rank), [6, 8]);
+  assert.deepEqual(g.players[1].up.map((x) => x.rank), [13]);
+  assert.deepEqual([g.chaos.a, g.chaos.b], ['p0', 'p1']);
+});
+
+test('extreme: the tornado deals all hand cards anew, skip jumps over the next player', () => {
+  const g = setup([{ hand: [3, 4, 5] }, { hand: [6] }, { hand: [8, 11] }]);
+  g.extreme = true;
+  g.spinChaos('tornado');
+  assert.deepEqual(g.players.map((p) => p.hand.length), [3, 1, 2]);
+  assert.deepEqual(g.players.flatMap((p) => p.hand.map((x) => x.rank)).sort((a, b) => a - b), [3, 4, 5, 6, 8, 11]);
+  g.spinChaos('skip');
+  assert.equal(g.chaos.skipped, 'p0');
+  assert.equal(g.turn, 'p1');
 });

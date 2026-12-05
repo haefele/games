@@ -61,7 +61,13 @@ export function canPlayOn(rank, pile, inverted = false) {
 // inverted: for one round, cards must be equal or lower.
 // robin: whoever holds the most hand cards gives 2 of them to whoever holds the fewest.
 // xray: for one round, everyone sees all hand cards.
-export const CHAOS = ['reverse', 'handswap', 'inverted', 'robin', 'xray'];
+// secret: a random player gets an extra face-down card in a new spot, from the deck or, once that
+//   is empty, one of the burned cards.
+// curse: the whole pile goes to a random player.
+// soulswap: two random players swap everything: hand, face-up and face-down cards.
+// tornado: all hand cards are gathered, shuffled and dealt out again, everyone keeps their count.
+// skip: whoever's turn it just became is skipped.
+export const CHAOS = ['reverse', 'handswap', 'inverted', 'robin', 'xray', 'secret', 'curse', 'soulswap', 'tornado', 'skip'];
 
 export function shuffle(cards, rng = Math.random) {
   for (let i = cards.length - 1; i > 0; i--) {
@@ -97,6 +103,7 @@ export class Game {
       if (rng() < SHINY_CHANCE) card.shiny = true;
     });
     if (!cards.some((card) => card.shiny)) cards[Math.floor(rng() * cards.length)].shiny = true;
+    this.nextId = cards.length;
     this.players = players.map(({ id, name }) => ({
       id,
       name,
@@ -112,6 +119,7 @@ export class Game {
     this.deck = cards;
     this.pile = [];
     this.burned = 0;
+    this.graveyard = []; // burned cards, for the chaos wheel's secret card
     this.phase = 'swap';
     this.turn = null;
     this.finished = [];
@@ -123,7 +131,7 @@ export class Game {
   }
 
   chaosGap() {
-    return 4 + Math.floor(this.rng() * 4);
+    return 2 + Math.floor(this.rng() * 3);
   }
 
   fits(rank) {
@@ -264,6 +272,7 @@ export class Game {
     const burn = rank === 10 || sameOnTop >= 4;
     if (burn) {
       this.burned += this.pile.length;
+      this.graveyard.push(...this.pile);
       this.addLog(rank === 10 ? `💥 BOOM! ${p.name} sprengt den Stapel mit einer 10!` : `💥 BOOM! Vier gleiche – ${p.name} sprengt den Stapel!`, 'burn');
       // all four 10s at once (or more, with two decks): a mega blast, purely for the show
       const kind = rank === 10 ? (cards.length >= 4 ? 'mega' : 'ten') : 'four';
@@ -351,15 +360,19 @@ export class Game {
   }
 
   advance() {
+    this.step();
+    if (!this.extreme) return;
+    if (this.inverted) this.inverted--;
+    if (this.xray) this.xray--;
+    if (--this.chaosIn <= 0) this.spinChaos();
+  }
+
+  step() {
     const n = this.players.length;
     let i = this.players.findIndex((p) => p.id === this.turn);
     do i = (i + this.dir + n) % n;
     while (this.players[i].place !== null || this.players[i].left);
     this.turn = this.players[i].id;
-    if (!this.extreme) return;
-    if (this.inverted) this.inverted--;
-    if (this.xray) this.xray--;
-    if (--this.chaosIn <= 0) this.spinChaos();
   }
 
   // The chaos wheel only lands on what changes something right now.
@@ -370,9 +383,13 @@ export class Game {
     const options = CHAOS.filter((e) => {
       if (e === 'handswap') return counts.every((c) => c > 0); // nobody may run out of cards by it
       if (e === 'robin') return Math.max(...counts) >= Math.min(...counts) + 3;
+      if (e === 'secret') return this.deck.length > 0 || this.graveyard.length > 0;
+      if (e === 'curse') return this.pile.length > 0;
+      if (e === 'tornado') return counts.filter((c) => c > 0).length >= 2;
       return true;
     });
-    effect ??= options[Math.floor(this.rng() * options.length)];
+    const pick = (list) => list[Math.floor(this.rng() * list.length)];
+    effect ??= pick(options);
     const chaos = { effect };
     if (effect === 'reverse') this.dir = -this.dir;
     if (effect === 'inverted') this.inverted = active.length;
@@ -387,7 +404,6 @@ export class Game {
     if (effect === 'robin') {
       const most = Math.max(...counts);
       const fewest = Math.min(...counts);
-      const pick = (list) => list[Math.floor(this.rng() * list.length)];
       const rich = pick(active.filter((p) => p.hand.length === most));
       const poor = pick(active.filter((p) => p.hand.length === fewest));
       const given = shuffle([...rich.hand], this.rng).slice(0, 2);
@@ -395,6 +411,46 @@ export class Game {
       poor.hand.push(...given);
       chaos.from = rich.id;
       chaos.to = poor.id;
+    }
+    if (effect === 'secret') {
+      const p = pick(active);
+      chaos.fromDeck = this.deck.length > 0;
+      let card;
+      if (chaos.fromDeck) card = this.deck.pop();
+      else {
+        card = this.graveyard.splice(Math.floor(this.rng() * this.graveyard.length), 1)[0];
+        this.burned--;
+        card.id = this.nextId++; // everyone saw it burn; a new id keeps it secret
+      }
+      // the first free spot on the table: a gap left by played cards, else a new fourth one
+      let slot = 0;
+      while ([...p.down, ...p.up].some((c) => c.slot === slot)) slot++;
+      card.slot = slot;
+      p.down.push(card);
+      chaos.to = p.id;
+    }
+    if (effect === 'curse') {
+      const p = pick(active);
+      chaos.to = p.id;
+      chaos.count = this.pile.length;
+      chaos.cards = this.pile.slice(-6);
+      p.hand.push(...this.pile);
+      this.pile = [];
+    }
+    if (effect === 'soulswap') {
+      const a = pick(active);
+      const b = pick(active.filter((p) => p !== a));
+      for (const zone of ['hand', 'up', 'down']) [a[zone], b[zone]] = [b[zone], a[zone]];
+      chaos.a = a.id;
+      chaos.b = b.id;
+    }
+    if (effect === 'tornado') {
+      const all = shuffle(active.flatMap((p) => p.hand), this.rng);
+      for (const p of active) p.hand = all.splice(0, p.hand.length);
+    }
+    if (effect === 'skip') {
+      chaos.skipped = this.turn;
+      this.step();
     }
     this.addLog(`🎡 Chaos-Rad: ${effect}`, 'chaos');
     this.chaos = { seq: this.seq, ...chaos };
