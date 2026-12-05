@@ -1,0 +1,375 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Game, canPlayOn } from './game.js';
+
+let nextId = 1000;
+const c = (rank, suit = 'S') => ({ id: nextId++, rank, suit });
+
+// A game already in play, with the given cards (ranks or card objects) per player.
+function setup(hands, { pile = [], deck = [], turn = 0 } = {}) {
+  const g = new Game(hands.map((_, i) => ({ id: `p${i}`, name: `P${i}` })));
+  const toCards = (xs = []) => xs.map((x) => (typeof x === 'number' ? c(x) : x));
+  g.players.forEach((p, i) => {
+    p.hand = toCards(hands[i].hand);
+    p.up = toCards(hands[i].up);
+    p.down = toCards(hands[i].down);
+    p.ready = true;
+  });
+  g.pile = toCards(pile);
+  g.deck = toCards(deck);
+  g.phase = 'play';
+  g.turn = `p${turn}`;
+  return g;
+}
+
+test('pile rules for normal and special cards', () => {
+  const pile = (...ranks) => ranks.map((r) => c(r));
+  assert.equal(canPlayOn(3, []), true);
+  assert.equal(canPlayOn(8, pile(8)), true);
+  assert.equal(canPlayOn(6, pile(8)), false);
+  assert.equal(canPlayOn(14, pile(13)), true);
+  assert.equal(canPlayOn(13, pile(14)), false);
+  // 2, 7, 9 and 10 go on anything
+  for (const special of [2, 7, 9, 10]) assert.equal(canPlayOn(special, pile(14)), true);
+  // anything goes on a 2
+  assert.equal(canPlayOn(3, pile(14, 2)), true);
+  // 9: the next card must be lower
+  assert.equal(canPlayOn(8, pile(9)), true);
+  assert.equal(canPlayOn(3, pile(9)), true);
+  assert.equal(canPlayOn(11, pile(9)), false);
+  assert.equal(canPlayOn(14, pile(9)), false);
+  // 7 is transparent: the card below it counts
+  assert.equal(canPlayOn(6, pile(12, 7)), false);
+  assert.equal(canPlayOn(12, pile(12, 7)), true);
+  assert.equal(canPlayOn(14, pile(9, 7, 7)), false);
+  assert.equal(canPlayOn(8, pile(9, 7, 7)), true);
+  assert.equal(canPlayOn(4, pile(14, 2, 7)), true);
+  assert.equal(canPlayOn(3, pile(7)), true);
+});
+
+test('a 9 and transparent 7s are enforced in play', () => {
+  const [ace, eight] = [c(14), c(8)];
+  const g = setup([{ hand: [ace, eight, 3] }, { hand: [5] }], { pile: [9, 7] });
+  assert.deepEqual(g.playableIds('p0').sort(), [eight.id, g.players[0].hand[2].id].sort());
+  assert.throws(() => g.play('p0', [ace.id]), /passt nicht/);
+  g.play('p0', [eight.id]);
+  assert.equal(g.turn, 'p1');
+});
+
+test('an ace spins the slot machine without changing the game', () => {
+  const ace = c(14);
+  const g = setup([{ hand: [ace, 5] }, { hand: [3] }], { pile: [13] });
+  const reels = [0.5, 0.1, 0.5]; // the five felts other than vegas: saloon, backroom, saloon
+  g.rng = () => reels.shift();
+  g.play('p0', [ace.id]);
+  assert.deepEqual(g.slot.reels, ['saloon', 'backroom', 'saloon']);
+  assert.equal(g.felt, 'saloon', 'the pair wins over the middle reel');
+  assert.equal(g.turn, 'p1');
+  assert.equal(g.pile.at(-1), ace);
+});
+
+test('playing several cards of one rank and drawing back up to three', () => {
+  const a = c(8, 'H'), b = c(8, 'D');
+  const g = setup([{ hand: [a, b, 12] }, { hand: [3] }], { pile: [6], deck: [4, 5, 9] });
+  g.play('p0', [a.id, b.id]);
+  assert.deepEqual(g.pile.map((x) => x.rank), [6, 8, 8]);
+  assert.equal(g.players[0].hand.length, 3);
+  assert.equal(g.deck.length, 1);
+  assert.equal(g.turn, 'p1');
+});
+
+test('rejects mixed ranks, cards that do not fit, and playing out of turn', () => {
+  const [a, b] = [c(9), c(11)];
+  const g = setup([{ hand: [a, b, c(4)] }, { hand: [3] }], { pile: [6] });
+  assert.throws(() => g.play('p0', [a.id, b.id]), /gleichem Wert/);
+  const low = g.players[0].hand[2];
+  assert.throws(() => g.play('p0', [low.id]), /passt nicht/);
+  assert.throws(() => g.play('p1', [g.players[1].hand[0].id]), /nicht dran/);
+  assert.equal(g.pile.length, 1);
+});
+
+test('a 10 burns the pile and the next player goes', () => {
+  const ten = c(10);
+  const g = setup([{ hand: [ten, 3] }, { hand: [5] }], { pile: [14, 13] });
+  g.play('p0', [ten.id]);
+  assert.equal(g.pile.length, 0);
+  assert.equal(g.burned, 3);
+  assert.equal(g.turn, 'p1');
+});
+
+test('four of a kind across turns burns the pile', () => {
+  const [a, b] = [c(5), c(5)];
+  const g = setup([{ hand: [a, b, 9] }, { hand: [5, 12] }], { pile: [4, 5, 5] });
+  g.play('p0', [a.id]);
+  assert.equal(g.pile.length, 4); // only three fives on top
+  assert.equal(g.turn, 'p1');
+  g.play('p1', [g.players[1].hand.find((x) => x.rank === 5).id]);
+  assert.equal(g.pile.length, 0);
+  assert.equal(g.burned, 5);
+  assert.equal(g.turn, 'p1', 'the burning player plays again');
+});
+
+test('four of a kind looks through 7s', () => {
+  const burns = (pile) => {
+    const g = setup([{ hand: [4, 4, 12] }, { hand: [13] }], { pile });
+    g.play('p0', g.players[0].hand.filter((x) => x.rank === 4).map((x) => x.id));
+    return g.pile.length === 0;
+  };
+  assert.equal(burns([3, 4, 4, 7]), true);
+  assert.equal(burns([4, 7, 4, 7]), true);
+  assert.equal(burns([4, 5, 4, 7]), false, 'only three 4s: the 5 ends the run');
+});
+
+test('after four of a kind the player goes again before drawing and draws when the turn ends', () => {
+  const [a, b] = [c(6), c(6)];
+  const g = setup([{ hand: [a, b, 9, 12] }, { hand: [3] }], { pile: [6, 6], deck: [4, 5, 8, 11] });
+  g.play('p0', [a.id, b.id]);
+  assert.equal(g.turn, 'p0');
+  assert.deepEqual(g.players[0].hand.map((x) => x.rank), [9, 12], 'no drawing between the burn and the extra play');
+  assert.equal(g.deck.length, 4);
+  g.play('p0', [g.players[0].hand[0].id]);
+  assert.equal(g.turn, 'p1');
+  assert.equal(g.players[0].hand.length, 3, 'draws back up to three once the turn ends');
+});
+
+test('after four of a kind with an empty hand the player draws before going again', () => {
+  const [a, b] = [c(6), c(6)];
+  const g = setup([{ hand: [a, b], up: [14] }, { hand: [3] }], { pile: [6, 6], deck: [4, 5] });
+  g.play('p0', [a.id, b.id]);
+  assert.equal(g.turn, 'p0');
+  assert.equal(g.zone(g.players[0]), 'hand', 'face-up cards wait until the deck is gone');
+  assert.equal(g.players[0].hand.length, 2);
+});
+
+test('picking up is allowed even when a card fits, then the turn passes', () => {
+  const g = setup([{ hand: [4] }, { hand: [3] }], { pile: [12, 13] });
+  assert.equal(g.canPickUp('p1'), false, 'not your turn');
+  g.players[0].hand = [c(4), c(14)];
+  assert.equal(g.canPickUp('p0'), true);
+  g.players[0].hand = [c(4)];
+  g.pickUp('p0');
+  assert.deepEqual(g.players[0].hand.map((x) => x.rank).sort((x, y) => x - y), [4, 12, 13]);
+  assert.equal(g.pile.length, 0);
+  assert.equal(g.turn, 'p1');
+});
+
+test('face-up cards only after the hand is empty', () => {
+  const up = c(9);
+  const g = setup([{ hand: [3], up: [up], down: [5] }, { hand: [3] }], { pile: [] });
+  assert.throws(() => g.play('p0', [up.id]), /nicht spielen/);
+  g.players[0].hand = [];
+  g.play('p0', [up.id]);
+  assert.equal(g.pile.at(-1), up);
+});
+
+test('face-up cards that do not fit are played anyway and taken up with the pile', () => {
+  const [a, b, k] = [c(4, 'H'), c(4, 'S'), c(13)];
+  const g = setup([{ up: [a, b, k], down: [3] }, { hand: [3] }], { pile: [14] });
+  assert.equal(g.canPickUp('p0'), false, 'plain pickup is not enough');
+  assert.throws(() => g.pickUp('p0'), /offene Karte/);
+  assert.equal(g.playableIds('p0').length, 3);
+  assert.throws(() => g.play('p0', [a.id, k.id]), /gleichem Wert/);
+  g.play('p0', [a.id, b.id]);
+  assert.deepEqual(g.players[0].hand.map((x) => x.rank), [14, 4, 4]);
+  assert.deepEqual(g.players[0].up, [k]);
+  assert.equal(g.pile.length, 0);
+  assert.equal(g.turn, 'p1');
+});
+
+test('with a fitting face-up card the others cannot be dumped', () => {
+  const [low, ace] = [c(4), c(14)];
+  const g = setup([{ up: [low, ace] }, { hand: [3] }], { pile: [12] });
+  assert.deepEqual(g.playableIds('p0'), [ace.id]);
+  assert.throws(() => g.play('p0', [low.id]), /passt nicht/);
+  assert.equal(g.canPickUp('p0'), true, 'a voluntary pickup is still allowed');
+});
+
+test('a face-down card that does not fit goes to the hand with the pile', () => {
+  const [d1, d2] = [c(4), c(9)];
+  const g = setup([{ down: [d1, d2] }, { hand: [3] }], { pile: [6, 8] });
+  assert.deepEqual(g.playableIds('p0').sort(), [d1.id, d2.id].sort());
+  assert.throws(() => g.play('p0', [d1.id, d2.id]), /eine verdeckte/);
+  g.play('p0', [d1.id]);
+  assert.deepEqual(g.players[0].hand.map((x) => x.rank), [6, 8, 4]);
+  assert.deepEqual(g.players[0].down, [d2]);
+  assert.equal(g.pile.length, 0);
+  assert.equal(g.turn, 'p1');
+});
+
+test('finished players are skipped and the last one left is the Shithead', () => {
+  const last = c(13);
+  const g = setup([{ hand: [last] }, { hand: [3, 4] }, { hand: [3, 5] }], { pile: [6] });
+  g.play('p0', [last.id]);
+  assert.equal(g.players[0].place, 1);
+  assert.equal(g.turn, 'p1');
+  g.pickUp('p1');
+  g.play('p2', [g.players[2].hand[0].id]);
+  assert.equal(g.turn, 'p1', 'p0 is skipped');
+  g.players[1].hand = [c(14)];
+  g.play('p1', [g.players[1].hand[0].id]);
+  assert.equal(g.phase, 'over');
+  assert.equal(g.players[1].place, 2);
+  assert.equal(g.shithead, 'p2');
+  assert.equal(g.view('p2').shitheadCards, 1, 'p2 played one of its two cards');
+});
+
+test('finishing with a 10 hands the turn on', () => {
+  const ten = c(10);
+  const g = setup([{ hand: [ten] }, { hand: [3] }, { hand: [4] }], { pile: [14] });
+  g.play('p0', [ten.id]);
+  assert.equal(g.players[0].place, 1);
+  assert.equal(g.turn, 'p1');
+});
+
+test('the player with the lowest normal card starts after everyone is ready', () => {
+  const g = new Game([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }]);
+  g.players[0].hand = [c(2), c(7), c(5)];
+  g.players[1].hand = [c(4), c(9), c(12)];
+  g.players[2].hand = [c(10), c(2), c(13)];
+  g.setReady('a');
+  g.setReady('b');
+  assert.equal(g.phase, 'swap');
+  g.setReady('c');
+  assert.equal(g.phase, 'play');
+  assert.equal(g.turn, 'b');
+});
+
+test('from the second round on the last Shithead starts', () => {
+  const g = new Game([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }], Math.random, 'c');
+  g.players[1].hand = [c(3), c(9), c(12)]; // b has the lowest card, but c was the Shithead
+  for (const id of ['a', 'b', 'c']) g.setReady(id);
+  assert.equal(g.turn, 'c');
+});
+
+test('swapping hand and face-up cards before the start', () => {
+  const g = new Game([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const [h, u] = [g.players[0].hand[1], g.players[0].up[2]];
+  g.swap('a', h.id, u.id);
+  assert.equal(g.players[0].hand[1], u);
+  assert.equal(g.players[0].up[2], h);
+  assert.throws(() => g.swap('a', u.id, u.id), /Ungültige/);
+  g.setReady('a');
+  assert.throws(() => g.swap('a', u.id, h.id), /schon bereit/);
+});
+
+test('leaving: the turn moves on, and a quitter who leaves one player behind is the Shithead', () => {
+  const g = setup([{ hand: [3] }, { hand: [4] }, { hand: [5] }], { pile: [] });
+  g.leave('p0');
+  assert.equal(g.turn, 'p1');
+  g.leave('p2');
+  assert.equal(g.phase, 'over');
+  assert.equal(g.shithead, 'p2');
+  assert.equal(g.players[1].place, 1);
+});
+
+test('every game has at least one shiny card', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const g = new Game([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], mulberry32(seed));
+    const all = [...g.deck, ...g.players.flatMap((p) => [...p.hand, ...p.up, ...p.down])];
+    assert.ok(all.some((c) => c.shiny), `seed ${seed}`);
+  }
+});
+
+test('the view hides other hands and face-down ranks', () => {
+  const g = new Game([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const v = g.view('a');
+  assert.equal(v.me.hand.length, 3);
+  assert.ok(v.me.down.every((x) => Object.keys(x).join() === 'id,slot'), 'only the place, not even shininess leaks');
+  assert.ok(v.players.every((p) => !('hand' in p) && !('down' in p)));
+  assert.ok(!('deck' in v));
+});
+
+function mulberry32(seed) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('random full games always end, conserve every card, and keep the rules', () => {
+  for (let seed = 1; seed <= 300; seed++) {
+    const rng = mulberry32(seed);
+    const n = 2 + (seed % 7);
+    const g = new Game(Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}` })), rng);
+    const total = g.decks * 52;
+    for (const p of g.players) g.setReady(p.id);
+    let moves = 0;
+    while (g.phase === 'play') {
+      assert.ok(++moves < 20000, `seed ${seed} did not finish`);
+      const count = g.deck.length + g.pile.length + g.burned + g.players.reduce((s, p) => s + p.hand.length + p.up.length + p.down.length, 0);
+      assert.equal(count, total, `seed ${seed}: cards lost`);
+      const id = g.turn;
+      const p = g.player(id);
+      assert.equal(p.place, null);
+      const playable = g.playableIds(id);
+      if (!playable.length) {
+        g.pickUp(id);
+        continue;
+      }
+      const zone = g.zone(p);
+      const pickId = playable[Math.floor(rng() * playable.length)];
+      const pick = p[zone].find((x) => x.id === pickId);
+      const ids = zone === 'down' ? [pick.id] : p[zone].filter((x) => x.rank === pick.rank).map((x) => x.id);
+      g.play(id, ids);
+    }
+    assert.equal(g.finished.length, n - 1);
+    assert.equal(g.players.filter((p) => p.place === null).map((p) => p.id)[0], g.shithead);
+  }
+});
+
+test('players who are out see all cards, the others do not', () => {
+  const g = setup([{ hand: [13] }, { hand: [3, 4], down: [5] }, { hand: [6], down: [8] }], { pile: [6] });
+  g.play('p0', [g.players[0].hand[0].id]);
+  const out = g.view('p0').players[1];
+  assert.deepEqual(out.hand.map((x) => x.rank), [3, 4]);
+  assert.deepEqual(out.down.map((x) => x.rank), [5]);
+  const stillIn = g.view('p2').players[1];
+  assert.equal(stillIn.hand, undefined);
+  assert.equal(stillIn.down, undefined);
+  assert.equal(g.view('p2').players[2].down, undefined, 'not even your own face-down cards');
+});
+
+test('the slot machine never lands on the felt the table already has', () => {
+  const g = setup([{ hand: [3] }, { hand: [3] }]);
+  for (let i = 0; i < 200; i++) {
+    const before = g.felt;
+    g.spinSlot(1 + (i % 3));
+    assert.notEqual(g.felt, before);
+    assert.ok(!g.slot.reels.includes(before));
+    if (i % 3) assert.equal(new Set(g.slot.reels).size, 1, 'several aces hit the jackpot');
+  }
+});
+
+test('playing the last hand card is marked, drawing from the deck is not', () => {
+  const a = c(5), b = c(6), d = c(8);
+  const g = setup([{ hand: [a], up: [12] }, { hand: [b], up: [12] }], { pile: [3], deck: [4] });
+  g.play('p0', [a.id]);
+  assert.equal(g.log.at(-1).lastHand, undefined, 'p0 drew a card, the hand is not gone');
+  g.play('p1', [b.id]);
+  assert.equal(g.log.at(-1).lastHand, true, 'deck empty, p1 played the last hand card');
+  g.players[0].hand = [d];
+  g.play('p0', [d.id]);
+  assert.equal(g.log.at(-1).lastHand, true);
+});
+
+test('face-up and face-down cards keep their place when others are swapped or played', () => {
+  const g = new Game([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const p = g.players[0];
+  const [h, u] = [p.hand[0], p.up[1]];
+  g.swap('a', h.id, u.id);
+  assert.equal(h.slot, 1, 'the swapped-in card takes the place of the one it replaced');
+  assert.deepEqual(g.view('a').players[0].up.map((x) => x.slot), [0, 1, 2]);
+  g.setReady('a');
+  g.setReady('b');
+  p.hand = [];
+  g.deck = [];
+  g.pile = [];
+  g.turn = 'a';
+  const first = p.up.find((x) => x.slot === 0);
+  g.play('a', [first.id]);
+  assert.deepEqual(g.view('a').players[0].up.map((x) => x.slot), [1, 2]);
+  assert.deepEqual(g.view('b').players[0].downSlots, [0, 1, 2]);
+});

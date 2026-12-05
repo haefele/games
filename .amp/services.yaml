@@ -1,0 +1,6 @@
+services:
+  shithead:
+    command: npm start
+    port: 3000
+    portal:
+      title: Shithead
