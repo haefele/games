@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb for this repo: Node with node:sqlite (>= 22.13) and the npm dependencies.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== node $(node --version)"
+node -e 'require("node:sqlite")' || { echo "Node >= 22.13 with node:sqlite is required" >&2; exit 1; }
+
+echo "== npm install"
+time npm install --no-audit --no-fund --prefer-offline
