@@ -528,6 +528,7 @@ function gameHTML() {
     mine = `<section class="mine ${myTurn ? 'my-turn' : ''}">
       <div class="tablecards ${myTurn && me.zone === 'down' ? 'pick-down' : ''}">
         ${slotsHTML(me.down, me.up, {
+          open: g.phase === 'over',
           downCls: myTurn && me.zone === 'down' ? 'playable' : '',
           downAttrs: tapAttrs('down'),
           upCls: (c) => cardCls(c, 'up'),

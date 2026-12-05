@@ -330,6 +330,15 @@ test('players who are out see all cards, the others do not', () => {
   assert.equal(stillIn.hand, undefined);
   assert.equal(stillIn.down, undefined);
   assert.equal(g.view('p2').players[2].down, undefined, 'not even your own face-down cards');
+  assert.equal(g.view('p2').me.down[0].rank, undefined);
+});
+
+test('when the round is over the Shithead sees their own face-down cards', () => {
+  const g = setup([{ hand: [13] }, { hand: [3], down: [5, 8] }], { pile: [6] });
+  assert.equal(g.view('p1').me.down[0].rank, undefined);
+  g.play('p0', [g.players[0].hand[0].id]);
+  assert.equal(g.phase, 'over');
+  assert.deepEqual(g.view('p1').me.down.map((x) => x.rank), [5, 8]);
 });
 
 test('the slot machine never lands on the felt the table already has', () => {

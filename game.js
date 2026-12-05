@@ -365,7 +365,8 @@ export class Game {
       me: me && {
         hand: me.hand,
         up: me.up,
-        down: me.down.map((c, i) => ({ id: c.id, slot: c.slot ?? i })),
+        // face-down cards stay hidden even from their owner, until the round is over
+        down: this.phase === 'over' ? me.down : me.down.map((c, i) => ({ id: c.id, slot: c.slot ?? i })),
         zone: this.zone(me),
         ready: me.ready,
         playable: this.playableIds(me.id),
