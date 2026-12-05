@@ -2078,10 +2078,10 @@ function slotMachine(slot) {
   }
   if (aces > 1) el.classList.add('multi');
   el.innerHTML = `<div class="cabinet">
-    ${aces > 1 ? `<div class="slot-mult">×${aces}</div>` : ''}
+    ${jackpot ? `<div class="slot-mult">JACKPOT${aces > 1 ? ` ×${aces}` : '!'}</div>` : ''}
     <div class="reels">${reels}</div>
     <div class="slot-text">
-      <div class="slot-result">${jackpot ? 'JACKPOT! ' : ''}${FELTS[slot.felt][0]} Ab ${FELTS[slot.felt][1]}!</div>
+      <div class="slot-result">${FELTS[slot.felt][0]} Ab ${FELTS[slot.felt][1]}!</div>
       <div class="slot-quip">${FELT_QUIPS[slot.felt][slot.seq % FELT_QUIPS[slot.felt].length]}</div>
     </div>
   </div>`;
