@@ -47,7 +47,7 @@ let pendingMoves = []; // plays and pickups to animate once the table is rendere
 let launch = null; // where my last played card left my fingers
 let lastPlay = null; // the last move that put cards on the pile
 let pendingPlay = null; // my thrown cards lying on the pile while more of that rank may follow
-const FOLLOW_MS = 1300;
+const FOLLOW_MS = 2200;
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -1075,8 +1075,9 @@ function park(gh, from, rank, more) {
 function flushPlay() {
   const p = pendingPlay;
   if (!p) return;
-  // a matching card still in the air waits for its throw
-  if (drag?.started && drag.canPlay) {
+  // a matching card under the finger or still in the air waits for its throw
+  const held = drag?.canPlay && [...(state.game?.me?.hand ?? []), ...(state.game?.me?.up ?? [])].find((c) => c.id === drag.ids[0]);
+  if (held?.rank === p.rank) {
     p.timer = setTimeout(flushPlay, 150);
     return;
   }
