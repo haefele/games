@@ -473,7 +473,8 @@ test('the chaos wheel only spins in Extreme mode, and only on what can change so
     g.rng = Math.random;
     g.spinChaos();
     // and only one player holds hand cards: no tornado
-    assert.ok(['reverse', 'inverted', 'xray', 'soulswap', 'skip'].includes(g.chaos.effect), g.chaos.effect);
+    // and with only two players left, turning around changes nothing
+    assert.ok(['inverted', 'xray', 'soulswap', 'skip'].includes(g.chaos.effect), g.chaos.effect);
   }
 });
 

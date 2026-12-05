@@ -344,7 +344,7 @@ function render() {
     // the wheel waits for an ace's slot machine and a falling bomb, it shares their spot
     const chaos = chaosPending;
     chaosPending = null;
-    const wait = Math.max(document.querySelector('.slot-machine') ? 2900 : 0, burning ? burning.boomAt - Date.now() + 600 : 0);
+    const wait = Math.max(document.querySelector('.slot-machine:not(.chaos-wheel)') ? 2900 : 0, burning ? burning.boomAt - Date.now() + 600 : 0);
     setTimeout(() => chaosWheel(chaos), wait);
   }
 }
@@ -2232,6 +2232,7 @@ function chaosWheel(chaos) {
   const names = Object.keys(CHAOS_FX);
   const k = names.indexOf(chaos.effect);
   const seg = 360 / names.length;
+  document.querySelectorAll('.chaos-wheel').forEach((old) => old.remove());
   const el = document.createElement('div');
   el.className = 'slot-machine chaos-wheel';
   placeInGap(el);
@@ -2257,8 +2258,8 @@ function chaosWheel(chaos) {
     navigator.vibrate?.([40, 30, 80]);
     chaosEffect(chaos);
   }, CHAOS_SPIN_S * 1000);
-  setTimeout(() => el.classList.add('out'), CHAOS_SPIN_S * 1000 + 1500);
-  setTimeout(() => el.remove(), CHAOS_SPIN_S * 1000 + 1900);
+  setTimeout(() => el.classList.add('out'), CHAOS_SPIN_S * 1000 + 3500);
+  setTimeout(() => el.remove(), CHAOS_SPIN_S * 1000 + 3900);
 }
 
 // What the wheel did, shown on the table: cards fly between seats, the table turns around.
@@ -2830,8 +2831,9 @@ function animatePickup(m) {
 
 // Someone tapped someone else's seat: a finger flies from the poker to the poked and jabs.
 // The poked one gets it big: their side bounces, the screen wobbles, the phone buzzes.
-// Poking the same one again and again: every poke of a streak comes from another side.
-const POKE_SIDES = [0, 140, -140, 70, -70, 180, 105, -105];
+// Poking the same one again and again: every poke of a streak still comes from the poker's seat,
+// but leaves it and hits the target at other spots (in half sizes of the seats), so no two fly the same line.
+const POKE_SPOTS = [[0, 0], [-0.6, -0.3], [0.6, 0.3], [-0.3, 0.6], [0.4, -0.6], [-0.7, 0.1], [0.7, -0.1], [0.1, 0.7]];
 let pokeStreak = { to: null, at: 0, n: 0 };
 
 function poke(to, from) {
@@ -2840,16 +2842,19 @@ function poke(to, from) {
   const me = to === state.you;
   if (!target) return;
   // on my own screen the finger aims at the middle of my cards
-  const at = me ? { x: innerWidth / 2, y: (centerOf(app.querySelector('.mine')) ?? target).y - 30 } : target;
+  const at = me ? { x: innerWidth / 2, y: (centerOf(app.querySelector('.mine')) ?? target).y - 30 } : { ...target };
   const now = Date.now();
   pokeStreak = { to, at: now, n: pokeStreak.to === to && now - pokeStreak.at < 2500 ? pokeStreak.n + 1 : 0 };
-  const turn = (POKE_SIDES[pokeStreak.n % POKE_SIDES.length] * Math.PI) / 180;
-  const vx = seatOrigin.x - at.x;
-  const vy = seatOrigin.y - at.y;
-  const reach = pokeStreak.n ? Math.max(Math.hypot(vx, vy), 180) / (Math.hypot(vx, vy) || 1) : 1;
+  const [sx, sy] = POKE_SPOTS[pokeStreak.n % POKE_SPOTS.length];
+  const hit = seatEl(to)?.getBoundingClientRect();
+  if (hit) {
+    at.x += (sx * hit.width) / 2;
+    at.y += (sy * Math.min(hit.height, 200)) / 2;
+  }
+  const from0 = seatEl(from)?.getBoundingClientRect();
   const origin = {
-    x: at.x + (vx * Math.cos(turn) - vy * Math.sin(turn)) * reach,
-    y: at.y + (vx * Math.sin(turn) + vy * Math.cos(turn)) * reach,
+    x: seatOrigin.x - (from0 ? (sx * from0.width) / 2 : 0),
+    y: seatOrigin.y - (from0 ? (sy * Math.min(from0.height, 200)) / 2 : 0),
   };
   const angle = (Math.atan2(at.y - origin.y, at.x - origin.x) * 180) / Math.PI;
   const len = Math.hypot(at.x - origin.x, at.y - origin.y) || 1;

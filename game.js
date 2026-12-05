@@ -381,6 +381,7 @@ export class Game {
     const active = this.active();
     const counts = active.map((p) => p.hand.length);
     const options = CHAOS.filter((e) => {
+      if (e === 'reverse') return active.length > 2; // with two left, both directions are the same
       if (e === 'handswap') return counts.every((c) => c > 0); // nobody may run out of cards by it
       if (e === 'robin') return Math.max(...counts) >= Math.min(...counts) + 3;
       if (e === 'secret') return this.deck.length > 0 || this.graveyard.length > 0;
