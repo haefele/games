@@ -1,0 +1,6 @@
+build: npm ci --omit=dev --no-audit --no-fund
+source: false
+artifacts: [server.js, game.js, public, package.json, node_modules]
+services:
+  web:
+    command: node server.js
