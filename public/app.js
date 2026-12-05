@@ -295,6 +295,7 @@ function render() {
     const el = document.getElementById(id);
     if (el) el.value = value;
   }
+  refreshHeldCards();
   // cards someone is holding or flinging stay hidden in the hand
   for (const gh of ghosts) for (const id of gh.ids) app.querySelector(`[data-act="card"][data-id="${id}"]`)?.classList.add('dragging');
   layoutHand();
@@ -849,11 +850,11 @@ document.addEventListener('pointerdown', (e) => {
     x0: e.clientX,
     y0: e.clientY,
     samples: [{ x: e.clientX, y: e.clientY, t: e.timeStamp }],
-    canPlay: !!me && g.phase === 'play' && g.turn === state.you && gh.ids.every((id) => me.playable.includes(id)),
+    canPlay: playableNow(gh.ids),
     boomerang: false,
     swap: !!me && g.phase === 'swap' && !me.ready && gh.el.dataset.zone !== 'down',
   });
-  el.classList.remove('loose');
+  el.classList.remove('loose', 'ready');
   drag = gh;
 });
 
@@ -972,7 +973,7 @@ function boomerang(gh, dt, now) {
     gh.vx = dx * 0.008;
     gh.vy = dy * 0.008;
     gh.av *= Math.pow(0.997, dt);
-    return now - gh.back > 1600;
+    return now - gh.back > (gh.ghost.classList.contains('ready') ? 4000 : 1600);
   }
   gh.vx += (dx * 0.000018 + gh.vy * 0.0016 * gh.curl) * dt;
   gh.vy += (dy * 0.000018 - gh.vx * 0.0016 * gh.curl) * dt;
@@ -980,11 +981,31 @@ function boomerang(gh, dt, now) {
   return age > 5000;
 }
 
+// Whether these cards can go on the pile right now. Asked again whenever the state changes,
+// so a card I am fiddling with while it is not my turn can be played the moment it is.
+function playableNow(ids) {
+  const g = state?.game;
+  const me = g?.me;
+  return !!me && g.phase === 'play' && g.turn === state.you && ids.every((id) => me.playable.includes(id));
+}
+
+// My turn came while I hold a card or it flies around: the held one can now be dropped on the
+// pile, a flying one glows and is played when caught and thrown, or just tapped.
+function refreshHeldCards() {
+  if (drag?.started) {
+    const g = state?.game;
+    drag.swap = !!g?.me && g.phase === 'swap' && !g.me.ready && drag.el.dataset.zone !== 'down';
+    if (!drag.swap) drag.canPlay = playableNow(drag.ids);
+  }
+  for (const gh of ghosts) if (gh.boomerang) gh.ghost.classList.toggle('ready', playableNow(gh.ids));
+}
+
 function release(e, allowDrop) {
   const gh = drag;
   if (!gh || e.pointerId !== gh.pointerId) return;
   drag = null;
   if (!gh.started) return; // a plain tap, handled by the click listener
+  if (!gh.swap) gh.canPlay = playableNow(gh.ids);
   suppressClick = true;
   setTimeout(() => (suppressClick = false));
   document.querySelector('.pile-wrap')?.classList.remove('drop-hot');

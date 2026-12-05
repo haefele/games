@@ -3925,3 +3925,9 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
 @keyframes mult-pulse {
   to { transform: scale(1.3) rotate(8deg); }
 }
+
+/* a card I am fiddling with that may be played now: tap it or throw it on the pile */
+.drag-ghost.ready > .card {
+  box-shadow: 0 0 0 3px var(--gold), 0 0 22px rgba(246, 196, 83, 0.9);
+  animation: follow-pulse 0.45s ease-in-out infinite alternate;
+}
