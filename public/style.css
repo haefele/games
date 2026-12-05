@@ -1291,6 +1291,7 @@ input:focus {
 }
 
 .boom-text.nuke-text {
+  left: calc(50vw - var(--fx, 50vw)); /* centered on the screen, not on the pile */
   top: 22vmin;
   font-size: clamp(24px, 7.5vw, 72px);
   color: #fff7d6;
@@ -3930,4 +3931,35 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
 .drag-ghost.ready > .card {
   box-shadow: 0 0 0 3px var(--gold), 0 0 22px rgba(246, 196, 83, 0.9);
   animation: follow-pulse 0.45s ease-in-out infinite alternate;
+}
+
+/* ---------- all four 10s at once: four bombs, a chain of blasts, then the mega blast ---------- */
+
+.mega-slot {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.bomb-drop.mega .cartoon-bomb {
+  font-size: 54px;
+}
+
+.bomb-drop.mega .alarm {
+  box-shadow: inset 0 0 160px 60px rgba(255, 120, 0, 0.8);
+  animation-duration: 0.3s;
+}
+
+.boom.mini {
+  scale: 0.55;
+}
+
+/* the mushroom cloud glows hotter and the fireworks burst through it */
+.boom.mega .mushroom {
+  filter: saturate(1.6) hue-rotate(-12deg) brightness(1.15);
+}
+
+.boom.mega .boom-text.nuke-text {
+  -webkit-text-stroke: 3px #7a1410;
+  text-shadow: 0 0 30px #ffd000, 0 0 70px #ff3b00, 0 6px 0 #5a0d00;
 }

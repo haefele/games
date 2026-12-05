@@ -139,7 +139,7 @@ function catchShinies(room) {
 const BOT_NAMES = ['Robo-Rudi', 'Blech-Bernd', 'Chip-Charlotte', 'Byte-Benno', 'Servo-Susi', 'Bit-Brigitte', 'Kolben-Klaus'];
 const BOT_DELAY = 1500; // plus up to 0.8 s, so bots feel like people thinking
 // how long the bomb falls before a burn explodes (BOMB in public/app.js); bots wait for it
-const BOMB_BUILDUP = { ten: 1800, four: 3200 };
+const BOMB_BUILDUP = { ten: 1800, four: 3200, mega: 4000 };
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 function newCode() {

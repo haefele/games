@@ -109,6 +109,17 @@ test('four of a kind across turns burns the pile', () => {
   assert.equal(g.turn, 'p1', 'the burning player plays again');
 });
 
+test('all four 10s at once are a mega blast, and the turn passes like after any 10', () => {
+  const tens = [c(10, 'S'), c(10, 'H'), c(10, 'D'), c(10, 'C')];
+  const g = setup([{ hand: [...tens, 5] }, { hand: [3] }], { pile: [8] });
+  g.play('p0', tens.map((x) => x.id));
+  assert.equal(g.lastBurn.kind, 'mega');
+  assert.equal(g.turn, 'p1');
+  const g2 = setup([{ hand: [c(10), c(10), 5] }, { hand: [3] }], { pile: [8] });
+  g2.play('p0', g2.players[0].hand.filter((x) => x.rank === 10).map((x) => x.id));
+  assert.equal(g2.lastBurn.kind, 'ten', 'two 10s are an ordinary blast');
+});
+
 test('four of a kind looks through 7s', () => {
   const burns = (pile) => {
     const g = setup([{ hand: [4, 4, 12] }, { hand: [13] }], { pile });

@@ -241,7 +241,9 @@ export class Game {
     if (burn) {
       this.burned += this.pile.length;
       this.addLog(rank === 10 ? `💥 BOOM! ${p.name} sprengt den Stapel mit einer 10!` : `💥 BOOM! Vier gleiche – ${p.name} sprengt den Stapel!`, 'burn');
-      this.lastBurn = { seq: this.seq, cards: this.pile.slice(-6), kind: rank === 10 ? 'ten' : 'four' };
+      // all four 10s at once (or more, with two decks): a mega blast, purely for the show
+      const kind = rank === 10 ? (cards.length >= 4 ? 'mega' : 'ten') : 'four';
+      this.lastBurn = { seq: this.seq, cards: this.pile.slice(-6), kind };
       this.pile = [];
     }
 
