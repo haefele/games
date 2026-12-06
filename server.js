@@ -449,3 +449,7 @@ setInterval(() => {
 }, 30_000);
 
 server.listen(PORT, () => console.log(`Shithead läuft auf http://localhost:${PORT}`));
+
+// A redeploy stops the old container with SIGTERM. Without a handler Node dies from the signal,
+// and npm reports that as a failed command, so every deploy looks like a crash.
+process.on('SIGTERM', () => process.exit(0));
