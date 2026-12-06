@@ -187,9 +187,27 @@ input:focus {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 18px;
   padding: calc(24px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom));
+}
+
+/* centred while it fits; when it does not (short laptop screens), it scrolls from the top
+   instead of cutting off the logo */
+.home > :first-child,
+.lobby > :first-child {
+  margin-top: auto;
+}
+
+.home > :last-child,
+.lobby > :last-child {
+  margin-bottom: auto;
+}
+
+/* wide but short screens: the lobby's logo shrinks so everything fits */
+@media (min-aspect-ratio: 1/1) and (max-height: 900px) {
+  .lobby .logo-cards { --cw: 44px; }
+  .lobby .logo h1 { font-size: 46px; }
+  .lobby { gap: 12px; padding-top: 14px; padding-bottom: 14px; }
 }
 
 .logo {
@@ -1611,6 +1629,23 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   .scene-box {
     width: 61.3cqh;
     height: 100cqh;
+  }
+}
+
+/* wide screens: each scene painted in landscape (WIDE in app.js picks the matching props),
+   covering the whole screen */
+@media (min-aspect-ratio: 1/1) {
+  body[data-felt='vegas'], body:not([data-felt]) { --map: url('/scenes/vegas-wide.webp'); }
+  body[data-felt='backroom'] { --map: url('/scenes/backroom-wide.webp'); }
+  body[data-felt='tv'] { --map: url('/scenes/tv-wide.webp'); }
+  body[data-felt='saloon'] { --map: url('/scenes/saloon-wide.webp'); }
+  body[data-felt='stammtisch'] { --map: url('/scenes/stammtisch-wide.webp'); }
+  body[data-felt='yacht'] { --map: url('/scenes/yacht-wide.webp'); }
+
+  .scene-box {
+    width: max(100cqw, 177.7cqh);
+    height: max(100cqh, 56.3cqw);
+    box-shadow: none;
   }
 }
 
@@ -4247,4 +4282,80 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   15% { transform: scale(1) rotate(-12deg); opacity: 1; }
   75% { transform: scale(1) rotate(-12deg); opacity: 1; }
   100% { transform: scale(0.8) rotate(-12deg); opacity: 0; }
+}
+
+/* ---------- wide screens: the moving bits sit where the landscape scenes paint their things ---------- */
+
+@media (min-aspect-ratio: 1/1) {
+  .amb.neon-a { left: 8%; width: 24%; height: 18%; }
+  .amb.neon-b { left: 68%; width: 24%; height: 18%; }
+  .amb.lamplight { left: 25%; top: 6%; width: 50%; height: 60%; }
+  .amb.smoke-a { left: 78%; top: 3%; width: 10%; height: 12%; }
+  .amb.smoke-b { left: 2%; top: 72%; width: 10%; height: 12%; }
+  .amb.beam-a { left: 0; width: 22%; height: 95%; }
+  .amb.beam-b { left: 78%; width: 22%; height: 95%; }
+  .amb.tally { left: 53.6%; top: 3.2%; width: 0.9%; }
+  .amb.candlelight { left: 72%; top: -10%; width: 30%; height: 30%; }
+  .amb.beer-a { left: 11.5%; top: 5%; width: 5%; height: 6%; }
+  .amb.beer-b { left: 84.5%; top: 67.5%; width: 6%; height: 7%; }
+  .amb.moonsea { left: 35%; top: 9%; width: 45%; }
+  .amb.caustics { top: 20%; }
+  .amb.motes { left: 62%; width: 38%; height: 36%; }
+}
+
+/* ---------- desktop: a wider table, bigger opponents, and the mouse shows what it can grab ---------- */
+
+@media (min-aspect-ratio: 1/1) and (min-width: 900px) {
+  .game {
+    max-width: 1080px;
+  }
+
+  .opp {
+    --cw: clamp(17px, 3.8vh, 42px);
+    max-width: 190px;
+  }
+
+  .opp-row {
+    gap: 14px;
+  }
+
+  /* my seat is a mat in front of me, not a band across the whole table */
+  .mine {
+    width: 100%;
+    max-width: 860px;
+    margin: 0 auto;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hand > .card,
+  .tablecards .card {
+    transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.3, 1.2), translate 0.18s cubic-bezier(0.2, 0.8, 0.3, 1.2), box-shadow 0.18s, filter 0.2s;
+  }
+
+  .hand > .card.playable:hover:not(.selected),
+  .tablecards .card.playable:hover:not(.selected),
+  .phase-swap .hand > .card:hover,
+  .phase-swap .tablecards .card.up:hover {
+    translate: 0 -10px;
+    filter: brightness(1.08);
+    box-shadow: 0 0 0 2px rgba(246, 196, 83, 0.7), 0 12px 26px rgba(0, 0, 0, 0.45);
+  }
+
+  .hand > .card:active,
+  .drag-ghost.loose:active {
+    cursor: grabbing;
+  }
+
+  .opp {
+    cursor: pointer;
+  }
+
+  .opp:hover:not(.turn) {
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+
+  .btn:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
 }

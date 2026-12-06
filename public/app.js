@@ -133,7 +133,7 @@ function onMessage(msg) {
       break;
     case 'tap': {
       const r = sceneRect();
-      if (r && app.querySelector('.game')) hitScene(r.left + msg.x * r.width, r.top + msg.y * r.height);
+      if (r && app.querySelector('.game')) hitScene(r.left + msg.x * r.width, r.top + msg.y * r.height, msg.k);
       break;
     }
     case 'error':
@@ -1199,6 +1199,18 @@ app.addEventListener(
   true,
 );
 
+// Keyboards: Escape closes a sheet, Enter in the code field joins, Enter in the name field
+// does what the big button does.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && sheet) {
+    sheet = null;
+    render();
+  }
+  if (e.key === 'Enter' && e.target.matches?.('#code, #name')) {
+    app.querySelector(e.target.id === 'code' ? '[data-act="join"]' : '.home .btn.primary')?.click();
+  }
+});
+
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -1627,6 +1639,12 @@ const SCENES = {
       [12, 15, 18, 17, 'chips'], [87, 13, 14, 12, 'glass'], [94, 24, 10, 7, 'dice'], [7, 78, 13, 6, 'coin'],
       [10, 86, 18, 13, 'chips'], [89, 82, 20, 17, 'chips'], [23, 3, 16, 6, 'neon'], [76, 3, 16, 6, 'neon'], [50, 2, 16, 4, 'neon'],
     ],
+    // the same scene in landscape, for wide screens (public/scenes/vegas-wide.webp)
+    wide: [
+      [10, 19, 9, 21, 'chips'], [7, 29, 6, 14, 'chips'], [89, 20, 8, 22, 'glass'], [92.5, 35, 6, 11, 'dice'], [8, 69, 8, 11, 'coin'],
+      [10, 79, 7, 14, 'chips'], [14, 84, 6, 11, 'chips'], [90, 77, 11, 27, 'chips'], [18.5, 5, 13, 11, 'neon'], [82, 5, 14, 11, 'neon'],
+      [50, 3, 10, 7, 'neon'], [3.5, 92, 7, 16, 'neon'], [96.5, 92, 7, 16, 'neon'],
+    ],
     ambient: ['sweep', 'neon-a', 'neon-b'],
     table: 'chips',
   },
@@ -1634,6 +1652,11 @@ const SCENES = {
     props: [
       [50, 9, 30, 10, 'lamp'], [78, 15, 18, 10, 'smoke'], [17, 12, 12, 10, 'glass'], [12, 84, 22, 12, 'money'],
       [30, 86, 13, 8, 'wobble'], [55, 86, 8, 5, 'coin'], [66, 83, 13, 11, 'glass'], [86, 83, 24, 15, 'phone'], [93, 6, 14, 12, 'wobble'],
+    ],
+    // the same scene in landscape, for wide screens (public/scenes/backroom-wide.webp)
+    wide: [
+      [50, 10, 17, 19, 'lamp'], [82.5, 18, 10, 16, 'smoke'], [16.5, 14, 7, 16, 'glass'], [12, 82, 11, 19, 'money'],
+      [22, 85, 6, 13, 'wobble'], [70, 87, 5, 8, 'coin'], [76.5, 81, 7, 15, 'glass'], [87.5, 80, 13, 24, 'phone'], [95, 12, 11, 24, 'wobble'],
     ],
     ambient: ['lamplight', 'smoke-a', 'smoke-b'],
     table: 'knock',
@@ -1644,6 +1667,12 @@ const SCENES = {
       [13, 91, 13, 8, 'spot'], [87, 91, 13, 8, 'spot'], [88, 19, 10, 8, 'mic'], [3, 22, 8, 12, 'chips'],
       [97, 23, 8, 12, 'chips'], [3, 71, 8, 12, 'chips'], [97, 71, 8, 12, 'chips'],
     ],
+    // the same scene in landscape, for wide screens (public/scenes/tv-wide.webp)
+    wide: [
+      [50, 8, 12, 16, 'camera'], [50, 91, 14, 18, 'camera'], [11, 6, 7, 12, 'spot'], [89.5, 6, 7, 12, 'spot'],
+      [10, 88.5, 7, 13, 'spot'], [89.5, 88.5, 7, 13, 'spot'], [83, 23, 6, 14, 'mic'], [6, 35, 6, 21, 'chips'],
+      [94, 35, 6, 21, 'chips'], [5, 61, 6, 20, 'chips'], [94.5, 62, 6, 19, 'chips'],
+    ],
     ambient: ['beam-a', 'beam-b', 'tally'],
     table: 'applause',
   },
@@ -1651,6 +1680,12 @@ const SCENES = {
     props: [
       [16, 6, 28, 12, 'hat'], [91, 11, 13, 17, 'flame'], [5, 82, 10, 15, 'glass'], [15, 86, 8, 6, 'glass'],
       [15, 95, 22, 10, 'spittoon'], [82, 88, 38, 11, 'gun'], [70, 94, 30, 8, 'spurs'], [2, 26, 6, 9, 'coin'], [48, 3, 18, 7, 'wobble'],
+    ],
+    // the same scene in landscape, for wide screens (public/scenes/saloon-wide.webp)
+    wide: [
+      [9.5, 8, 16, 17, 'hat'], [94, 20, 9, 32, 'flame'], [3.5, 70, 7, 21, 'glass'], [7.7, 74.5, 4, 9, 'glass'],
+      [7, 90, 12, 21, 'spittoon'], [89.5, 82, 19, 16, 'gun'], [87.5, 93, 15, 13, 'spurs'], [4, 41, 6, 16, 'coin'],
+      [15.5, 93, 6, 10, 'coin'], [49.5, 4, 13, 9, 'wobble'], [19, 6, 6, 12, 'wobble'],
     ],
     ambient: ['sunbeams', 'motes'],
     table: 'dust',
@@ -1660,6 +1695,11 @@ const SCENES = {
       [16, 13, 18, 13, 'beer'], [40, 15, 12, 8, 'bell'], [85, 10, 16, 13, 'flame'], [12, 85, 24, 14, 'wobble'],
       [55, 85, 16, 12, 'wobble'], [84, 80, 22, 16, 'beer'], [95, 51, 10, 10, 'wobble'], [10, 3, 20, 7, 'flame'],
     ],
+    // the same scene in landscape, for wide screens (public/scenes/stammtisch-wide.webp)
+    wide: [
+      [13.5, 13, 9, 17, 'beer'], [24.7, 12, 6.5, 10, 'bell'], [85, 11, 8, 20, 'flame'], [12, 82, 20, 28, 'wobble'],
+      [74, 86, 10, 16, 'wobble'], [87.5, 79, 12, 24, 'beer'], [93.5, 49.5, 7, 13, 'wobble'], [6, 5, 12, 11, 'flame'], [57.5, 7, 9, 15, 'wobble'],
+    ],
     ambient: ['candlelight', 'beer-a', 'beer-b'],
     table: 'knock',
   },
@@ -1667,6 +1707,12 @@ const SCENES = {
     props: [
       [18, 11, 16, 14, 'champagne'], [31, 11, 10, 12, 'glass'], [78, 15, 8, 4, 'flame'], [54, 2, 6, 4, 'moon'],
       [12, 93, 22, 9, 'wobble'], [70, 93, 16, 10, 'chips'], [90, 91, 18, 11, 'wobble'], [4, 16, 6, 5, 'flame'], [97, 18, 6, 5, 'flame'],
+    ],
+    // the same scene in landscape, for wide screens (public/scenes/yacht-wide.webp)
+    wide: [
+      [10, 12, 9, 24, 'champagne'], [17.5, 13, 6, 16, 'glass'], [4, 25.5, 4, 9, 'flame'], [96, 26.5, 4, 9, 'flame'],
+      [2, 58.5, 3.5, 9, 'flame'], [97.5, 58.5, 3.5, 9, 'flame'], [50.3, 3, 3.5, 6, 'moon'], [8, 90, 16, 20, 'wobble'],
+      [82, 91, 9, 16, 'chips'], [93.5, 87, 10, 18, 'wobble'], [88.5, 22, 5, 7, 'wobble'],
     ],
     ambient: ['moonsea', 'caustics'],
     table: 'splash',
@@ -1677,8 +1723,17 @@ const scene = document.createElement('div');
 scene.id = 'scene';
 document.body.prepend(scene);
 
+// Wide screens get each scene painted in landscape (the same query switches the image in style.css).
+const WIDE = matchMedia('(min-aspect-ratio: 1/1)');
+WIDE.addEventListener('change', () => renderScene(document.body.dataset.felt));
+
+function sceneProps(name = document.body.dataset.felt) {
+  return WIDE.matches ? SCENES[name].wide : SCENES[name].props;
+}
+
 function renderScene(name) {
-  const { props, ambient } = SCENES[name];
+  const { ambient } = SCENES[name];
+  const props = sceneProps(name);
   const crop = ([x, y, w, h]) =>
     `left:${x - w / 2}%;top:${y - h / 2}%;width:${w}%;height:${h}%;background-size:${10000 / w}% ${10000 / h}%;background-position:${((x - w / 2) / (100 - w)) * 100}% ${((y - h / 2) / (100 - h)) * 100}%`;
   scene.innerHTML = `<div class="scene-box ${name}">
@@ -1720,16 +1775,18 @@ for (const type of ['pointerup', 'pointercancel']) {
   });
 }
 
-// My tap goes to everyone, placed on the painted scene so it hits the same thing on every screen.
+// My tap goes to everyone, placed relative to the table, with the kind of thing it hit: phones
+// and wide screens paint the scene differently, so the others poke the nearest thing of that kind.
 function tapScene(x, y) {
   const r = sceneRect();
-  if (r && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'tap', x: +((x - r.left) / r.width).toFixed(4), y: +((y - r.top) / r.height).toFixed(4) }));
-  hitScene(x, y);
+  const hit = propAt(x, y);
+  const k = hit && sceneProps()[hit.dataset.i][4];
+  if (r && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'tap', x: +((x - r.left) / r.width).toFixed(4), y: +((y - r.top) / r.height).toFixed(4), ...(k && { k }) }));
+  hitScene(x, y, k);
 }
 
-function hitScene(x, y) {
-  const spec = SCENES[document.body.dataset.felt];
-  // the smallest prop under the finger wins
+// the smallest prop under the finger wins
+function propAt(x, y) {
   let hit = null;
   let area = Infinity;
   for (const el of scene.querySelectorAll('.prop')) {
@@ -1738,8 +1795,21 @@ function hitScene(x, y) {
     hit = el;
     area = r.width * r.height;
   }
-  if (hit) pokeProp(hit, spec.props[hit.dataset.i][4]);
-  else tapTable(spec.table, x, y);
+  return hit;
+}
+
+function hitScene(x, y, kind) {
+  const props = sceneProps();
+  let hit = propAt(x, y);
+  if (kind && (!hit || props[hit.dataset.i][4] !== kind)) {
+    const dist = (el) => {
+      const c = centerOf(el);
+      return Math.hypot(c.x - x, c.y - y);
+    };
+    hit = [...scene.querySelectorAll('.prop')].filter((el) => props[el.dataset.i][4] === kind).sort((a, b) => dist(a) - dist(b))[0] ?? hit;
+  }
+  if (hit) pokeProp(hit, props[hit.dataset.i][4]);
+  else tapTable(SCENES[document.body.dataset.felt].table, x, y);
 }
 
 // ---------- scribbles on the felt, seen by everyone, fading after a few seconds ----------
@@ -1753,8 +1823,10 @@ doodles.id = 'doodles';
 scene.after(doodles);
 let doodleFrame = 0;
 
+// Taps and scribbles are placed relative to the table (the game's area), so they land at the
+// same spot of it on phones and wide screens alike.
 function sceneRect() {
-  return scene.querySelector('.scene-box')?.getBoundingClientRect();
+  return (app.querySelector('.game') ?? scene.querySelector('.scene-box'))?.getBoundingClientRect();
 }
 
 function hueOf(id) {

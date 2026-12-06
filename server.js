@@ -360,7 +360,7 @@ function handle(ws, msg) {
       // a scribble on the felt, passed on to everyone else
       const pts = msg.p;
       const ok = Number.isInteger(msg.s) && Array.isArray(pts) && pts.length > 0 && pts.length <= 60
-        && pts.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number' && v > -1 && v < 2));
+        && pts.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number' && v > -4 && v < 5));
       if (!ok) throw new Error('Ungültige Aktion');
       const now = Date.now();
       player.doodles = (player.doodles ?? []).filter((t) => now - t < 1000);
@@ -370,14 +370,14 @@ function handle(ws, msg) {
       return;
     }
     case 'tap': {
-      // a tap on the scene around the table, shown on every screen
-      const ok = [msg.x, msg.y].every((v) => typeof v === 'number' && v > -1 && v < 2);
+      // a tap on the scene around the table, shown on every screen; k: the kind of thing it hit
+      const ok = [msg.x, msg.y].every((v) => typeof v === 'number' && v > -4 && v < 5) && (msg.k === undefined || /^[a-z]{1,12}$/.test(msg.k));
       if (!ok) throw new Error('Ungültige Aktion');
       const now = Date.now();
       player.taps = (player.taps ?? []).filter((t) => now - t < 1000);
       if (player.taps.length >= 8) return;
       player.taps.push(now);
-      for (const q of room.players) if (q !== player && q.ws) send(q.ws, { t: 'tap', x: msg.x, y: msg.y });
+      for (const q of room.players) if (q !== player && q.ws) send(q.ws, { t: 'tap', x: msg.x, y: msg.y, k: msg.k });
       return;
     }
     case 'abort':
