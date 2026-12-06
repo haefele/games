@@ -959,7 +959,28 @@ const grabSound = () => {
   crack(0.012, 0.12);
   noiseBurst(0.05, 0.07, 3000, 0.8);
 };
-const swish = (speed) => noiseBurst(0.12 + Math.min(speed, 4) * 0.03, Math.min(0.2, 0.05 + speed * 0.04), 1200 + Math.min(speed, 4) * 500, 1.4);
+// A flick: the card snaps out of the fingers and its note drops as it flies away.
+function swish(speed) {
+  if (muted || !audio) return;
+  const s = Math.min(speed, 4);
+  const dur = 0.1 + s * 0.03;
+  const t = audio.currentTime;
+  const len = Math.floor(audio.sampleRate * dur);
+  const buffer = audio.createBuffer(1, len, audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.min(1, i / (audio.sampleRate * 0.008)) * (1 - i / len) ** 2;
+  const src = audio.createBufferSource();
+  src.buffer = buffer;
+  const filter = audio.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.Q.value = 2;
+  filter.frequency.setValueAtTime(2500 + s * 600, t);
+  filter.frequency.exponentialRampToValueAtTime(500, t + dur);
+  const gain = audio.createGain();
+  gain.gain.value = Math.min(0.25, 0.06 + speed * 0.05);
+  src.connect(filter).connect(gain).connect(audio.destination);
+  src.start(t);
+}
 const edgeTick = (speed) => speed > 0.25 && blip(rand(1800, 2400), 0.04, 'triangle', 0, Math.min(0.1, speed * 0.04));
 const slideSound = () => noiseBurst(0.14, 0.05, 1400, 0.7, 'lowpass');
 
