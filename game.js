@@ -128,6 +128,11 @@ export class Game {
     this.felt = 'vegas';
     this.slot = null;
     this.seq = 0;
+    // what each player did this round, for the awards at the end and the rivalries in the stats:
+    // biggest pile taken, burns, blind cards that fit, and per victim the 9s that made them pick
+    // up and the pokes and throws they got
+    this.stats = Object.fromEntries(this.players.map((p) => [p.id, { biggest: 0, burns: 0, blind: 0, nines: {}, pelts: {} }]));
+    this.lastPlay = null;
   }
 
   chaosGap() {
@@ -136,6 +141,52 @@ export class Game {
 
   fits(rank) {
     return canPlayOn(rank, this.pile, this.inverted > 0);
+  }
+
+  // The chance that a random rank fits on the pile, shown while a blind card is being revealed.
+  odds() {
+    let n = 0;
+    for (let rank = 2; rank <= 14; rank++) if (this.fits(rank)) n++;
+    return n / 13;
+  }
+
+  // Someone takes cards from the pile; a 9 that forced it counts for whoever played it.
+  tookPile(p, count) {
+    const s = this.stats[p.id];
+    s.biggest = Math.max(s.biggest, count);
+    const nine = this.lastPlay?.rank === 9 && this.lastPlay.by !== p.id && this.stats[this.lastPlay.by];
+    if (nine) nine.nines[p.id] = (nine.nines[p.id] ?? 0) + 1;
+    this.lastPlay = null;
+  }
+
+  // A poke or a thrown thing, counted while the round runs.
+  pelt(from, to) {
+    const s = this.stats[from];
+    if (this.phase === 'over' || !s || !this.stats[to] || from === to) return;
+    s.pelts[to] = (s.pelts[to] ?? 0) + 1;
+  }
+
+  // Up to three awards for the round: whoever stood out most in something, past a minimum.
+  awards() {
+    const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+    const best = (score, min) => {
+      let top = null;
+      for (const p of this.players) {
+        const n = score(this.stats[p.id]);
+        if (n >= min && (!top || n > top.n)) top = { id: p.id, n };
+      }
+      return top;
+    };
+    return [
+      ['vacuum', best((s) => s.biggest, 5)],
+      ['pyro', best((s) => s.burns, 2)],
+      ['nine', best((s) => sum(s.nines), 2)],
+      ['lucky', best((s) => s.blind, 2)],
+      ['pest', best((s) => sum(s.pelts), 10)],
+    ]
+      .filter(([, a]) => a)
+      .slice(0, 3)
+      .map(([kind, a]) => ({ kind, ...a }));
   }
 
   // Entries about moves carry who made them and with which cards, so clients can animate them.
@@ -221,34 +272,43 @@ export class Game {
     return this.zone(p) !== 'down' && this.pile.length > 0 && !this.mustTakeUp(p);
   }
 
-  play(id, ids) {
+  // speed: how hard the cards were flicked, only for the show
+  play(id, ids, { speed = 0 } = {}) {
     const p = this.requireTurn(id);
     if (!Array.isArray(ids) || ids.length === 0) throw new Error('Keine Karte gewählt');
     if (new Set(ids).size !== ids.length) throw new Error('Ungültige Karten');
     const zone = this.zone(p);
     const cards = ids.map((cid) => p[zone].find((c) => c.id === cid));
     if (cards.some((c) => !c)) throw new Error('Diese Karte kannst du gerade nicht spielen');
+    const shown = speed > 0 ? { speed } : {};
 
+    let blind = null;
     if (zone === 'down') {
       if (cards.length !== 1) throw new Error('Nur eine verdeckte Karte auf einmal');
       const [card] = cards;
+      // how likely it was to fit, and whether it was the very last card
+      blind = { blind: true, odds: this.odds(), last: p.down.length === 1 };
       p.down = p.down.filter((c) => c !== card);
       if (!this.fits(card.rank)) {
         const count = this.pile.length + 1;
+        this.tookPile(p, count);
         p.hand.push(...this.pile, card);
         this.pile = [];
-        this.addLog(`${p.name} deckt ${cardLabel(card)} auf – passt nicht! Nimmt ${count} Karten auf`, 'pickup', { by: p.id, count, cards: [card] });
+        this.addLog(`${p.name} deckt ${cardLabel(card)} auf – passt nicht! Nimmt ${count} Karten auf`, 'pickup', { by: p.id, count, cards: [card], ...blind });
+        this.noteBlind(blind);
         this.advance();
         return;
       }
+      this.stats[p.id].blind++;
     } else {
       if (!cards.every((c) => c.rank === cards[0].rank)) throw new Error('Nur Karten mit gleichem Wert zusammen');
       if (this.mustTakeUp(p)) {
         const count = this.pile.length + cards.length;
+        this.tookPile(p, count);
         p.up = p.up.filter((c) => !cards.includes(c));
         p.hand.push(...this.pile, ...cards);
         this.pile = [];
-        this.addLog(`${p.name} legt ${cards.map(cardLabel).join(' ')} – passt nicht! Nimmt ${count} Karten auf`, 'pickup', { by: p.id, count, cards });
+        this.addLog(`${p.name} legt ${cards.map(cardLabel).join(' ')} – passt nicht! Nimmt ${count} Karten auf`, 'pickup', { by: p.id, count, cards, ...shown });
         this.advance();
         return;
       }
@@ -259,8 +319,10 @@ export class Game {
     this.pile.push(...cards);
     const rank = cards[0].rank;
     const what = cards.length > 1 ? `${cards.length}× ${rankName(rank)}` : cardLabel(cards[0]);
-    this.addLog(`${p.name}${zone === 'down' ? ' deckt auf und' : ''} legt ${what}`, 'play', { by: p.id, cards });
+    this.addLog(`${p.name}${zone === 'down' ? ' deckt auf und' : ''} legt ${what}`, 'play', { by: p.id, cards, ...shown, ...blind });
     const played = this.log.at(-1);
+    if (blind) this.noteBlind(blind);
+    this.lastPlay = { by: p.id, rank };
     if (rank === 14) this.spinSlot(cards.length);
 
     // 7s are transparent here too: 4, 4, 7, 4, 4 are four 4s
@@ -277,6 +339,8 @@ export class Game {
       // all four 10s at once (or more, with two decks): a mega blast, purely for the show
       const kind = rank === 10 ? (cards.length >= 4 ? 'mega' : 'ten') : 'four';
       this.lastBurn = { seq: this.seq, cards: this.pile.slice(-6), kind };
+      this.stats[p.id].burns++;
+      this.lastPlay = null;
       this.pile = [];
     }
 
@@ -290,6 +354,11 @@ export class Game {
     if (this.phase === 'over') return;
     if (again && !done) return;
     this.advance();
+  }
+
+  // A blind card that might not have fit is revealed slowly on every screen; bots wait for it.
+  noteBlind(blind) {
+    if (blind.odds < 1) this.lastBlind = { seq: this.log.at(-1).seq, last: blind.last };
   }
 
   // Three reels; a pair or triple picks the new felt, otherwise the middle reel does.
@@ -310,6 +379,7 @@ export class Game {
       throw new Error(this.zone(p) === 'down' ? 'Verdeckte Karten musst du aufdecken' : 'Nichts passt: Leg eine offene Karte, sie kommt mit dem Stapel auf die Hand');
     }
     const count = this.pile.length;
+    this.tookPile(p, count);
     p.hand.push(...this.pile);
     this.pile = [];
     this.addLog(`${p.name} nimmt den Stapel auf (${count} ${count === 1 ? 'Karte' : 'Karten'})`, 'pickup', { by: p.id, count });
@@ -477,6 +547,7 @@ export class Game {
       xray: this.xray,
       chaos: this.chaos,
       shitheadCards: this.shitheadCards ?? 0,
+      awards: this.phase === 'over' ? this.awards() : null,
       slot: this.slot,
       shithead: this.shithead,
       log: this.log.slice(-10),

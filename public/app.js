@@ -50,6 +50,8 @@ let launch = null; // where my last played card left my fingers
 let lastPlay = null; // the last move that put cards on the pile
 let pendingPlay = null; // my thrown cards lying on the pile while more of that rank may follow
 const FOLLOW_MS = 2200;
+let heldStates = null; // states arriving while a blind card is being revealed
+let revealed = null; // the revealed blind card, hanging there until its move animates
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -128,6 +130,9 @@ function onMessage(msg) {
     case 'poke':
       poke(msg.to, msg.from);
       break;
+    case 'throw':
+      throwAt(msg.to, msg.from, msg.kind);
+      break;
     case 'doodle':
       addStrokePoints(msg.from, msg.s, msg.p);
       break;
@@ -157,6 +162,31 @@ function onMessage(msg) {
 }
 
 function onState(msg) {
+  // A blind card that might not fit is revealed first; until then the table stays as it was,
+  // so neither the pile nor anyone's cards give the result away.
+  if (heldStates) return void heldStates.push(msg);
+  const flip = state && msg.round === seen.round && msg.game?.log.find((e) => e.seq > seen.seq && e.seq > (seen.blind ?? 0) && e.blind && e.odds < 1);
+  if (flip) {
+    seen.blind = flip.seq;
+    heldStates = [msg];
+    const release = () => {
+      const queue = heldStates;
+      heldStates = null;
+      for (const m of queue ?? []) onState(m);
+    };
+    // a bomb still falling from the last move goes off first, the reveal needs the stage
+    const wait = bombBusy() ? burning.boomAt + 1000 - Date.now() : 0;
+    setTimeout(() => {
+      try {
+        blindReveal(flip, release);
+      } catch (err) {
+        // a broken reveal must never freeze the table
+        console.error(err);
+        release();
+      }
+    }, wait);
+    return;
+  }
   const prev = state;
   state = msg;
   if (msg.history) matchHistory = msg.history;
@@ -635,8 +665,17 @@ function aggregate() {
       by.set(p.id, s);
     }
   }
+  // what happened in the games: [player, stat, target, n] rows saved per round (server.js)
+  for (const match of matchHistory) {
+    for (const [pid, stat, , n] of match.stats ?? []) {
+      const s = by.get(pid);
+      if (!s) continue;
+      if (stat === 'biggest') s.biggest = Math.max(s.biggest ?? 0, n);
+      if (stat === 'burns' || stat === 'blind') s[stat] = (s[stat] ?? 0) + n;
+    }
+  }
   return [...by.values()]
-    .map((s) => ({ ...s, avg: s.ranked ? s.rankSum / s.ranked : 99, rate: s.games ? s.wins / s.games : 0 }))
+    .map((s) => ({ biggest: 0, burns: 0, blind: 0, ...s, avg: s.ranked ? s.rankSum / s.ranked : 99, rate: s.games ? s.wins / s.games : 0 }))
     .sort((a, b) => a.avg - b.avg || b.wins - a.wins || a.shit - b.shit);
 }
 
@@ -655,7 +694,32 @@ function statsHTML() {
     king.wins && ['👑', 'Champion', king, `${king.wins}× gewonnen`],
     loser.shit && ['💩', 'Stamm-Shithead', loser, `${loser.shit}× Shithead`],
     streaker.streak > 1 && ['🔥', 'Siegesserie', streaker, `${streaker.streak} Siege am Stück`],
+    top('biggest').biggest >= 5 && ['🧹', 'Staubsauger', top('biggest'), `${top('biggest').biggest} Karten auf einmal`],
+    top('burns').burns >= 3 && ['🧨', 'Pyromane', top('burns'), `${top('burns').burns}× gesprengt`],
+    top('blind').blind >= 3 && ['🍀', 'Blindflug-Ass', top('blind'), `${top('blind').blind} blinde Treffer`],
   ].filter(Boolean);
+  // who has it in for whom: 9s that made someone pick up, pokes and throws, summed over all games
+  const names = new Map(stats.map((s) => [s.id, esc(s.name)]));
+  const pairs = new Map();
+  for (const match of matchHistory) {
+    for (const [pid, stat, target, n] of match.stats ?? []) {
+      if ((stat !== 'nine' && stat !== 'pelt') || !names.has(pid) || !names.has(target)) continue;
+      const key = `${stat} ${pid} ${target}`;
+      pairs.set(key, (pairs.get(key) ?? 0) + n);
+    }
+  }
+  const rivals = [...pairs]
+    .map(([key, n]) => [...key.split(' '), n])
+    .filter(([stat, , , n]) => n >= (stat === 'nine' ? 2 : 10))
+    .sort((a, b) => (b[3] * (b[0] === 'nine' ? 10 : 1)) - (a[3] * (a[0] === 'nine' ? 10 : 1)))
+    .slice(0, 5)
+    .map(([stat, pid, target, n], i) => {
+      const who = pid === myId ? 'Du hast' : `${names.get(pid)} hat`;
+      const what = stat === 'nine' ? `${n}× eine 9 reingedrückt` : `${n}× gestupst und beworfen`;
+      const whom = target === myId ? (stat === 'nine' ? 'dir' : 'dich') : names.get(target);
+      return `<li class="rival" style="--i:${i}"><span class="ricon">${stat === 'nine' ? '😈' : '🍅'}</span><span>${who} <b>${whom}</b> ${what}</span></li>`;
+    })
+    .join('');
   const leaders = stats
     .map((s, i) => `<li class="leader ${s.id === myId ? 'me' : ''}" style="--i:${i}">
       <div class="lpos">${MEDALS[i] ?? i + 1}</div>
@@ -687,6 +751,7 @@ function statsHTML() {
     ${awards.length ? `<div class="awards">${awards.map(([icon, title, s, what], i) => `<div class="award" style="--i:${i}"><div class="aicon">${icon}</div><div class="atitle">${title}</div><div class="aname">${esc(s.name)}</div><div class="awhat">${what}</div></div>`).join('')}</div>` : ''}
     <h3>Rangliste</h3>
     <ol class="leaders">${leaders}</ol>
+    ${rivals ? `<h3>Erzfeinde</h3><ol class="rivals">${rivals}</ol>` : ''}
     <h3>Letzte Spiele</h3>
     <ol class="matches">${matches}</ol>`;
 }
@@ -1061,12 +1126,37 @@ function stepGhost(gh, dt, now) {
       gh.vy *= -0.7;
       gh.av -= gh.vx * 0.4 * Math.sign(gh.cy - innerHeight / 2);
     }
+    bonkSeat(gh);
     const calm = Math.hypot(gh.vx, gh.vy) < 0.06 && Math.abs(gh.av) < 0.08;
     if (!gh.boomerang && ((calm && now - gh.releasedAt > 350) || now - gh.releasedAt > 3500)) return returnHome(gh);
   }
   gh.av = Math.max(-3, Math.min(3, gh.av));
   gh.angle += gh.av * dt;
   gh.ghost.style.transform = `translate(${gh.cx - gh.home.x}px, ${gh.cy - gh.home.y}px) rotate(${gh.angle}deg) scale(${gh.held ? 1.08 : 1})`;
+}
+
+// A flying card that hits someone's seat bounces off it and bonks them, on every screen.
+// Each seat only once per flight.
+function bonkSeat(gh) {
+  const speed = Math.hypot(gh.vx, gh.vy);
+  if (speed < 0.3) return;
+  for (const seat of app.querySelectorAll('.opp')) {
+    const r = seat.getBoundingClientRect();
+    if (gh.cx < r.left || gh.cx > r.right || gh.cy < r.top || gh.cy > r.bottom) continue;
+    gh.bonked ??= new Set();
+    if (gh.bonked.has(seat.dataset.pid)) return;
+    gh.bonked.add(seat.dataset.pid);
+    // bounce off the side it came through
+    const dx = Math.min(gh.cx - r.left, r.right - gh.cx);
+    const dy = Math.min(gh.cy - r.top, r.bottom - gh.cy);
+    if (dx < dy) gh.vx *= -0.6;
+    else gh.vy *= -0.6;
+    gh.av += (Math.random() - 0.5) * 2;
+    if (gh.boomerang) gh.back = 0;
+    seatHit(seat.dataset.pid, 'card', { x: gh.cx, y: gh.cy });
+    send({ t: 'throw', to: seat.dataset.pid, kind: 'card' });
+    return;
+  }
 }
 
 // A card thrown while it is not my turn flies like a boomerang: it is pulled back on a curve
@@ -1239,7 +1329,8 @@ function playCards(ids, from) {
   }
   launch?.ghost?.remove();
   launch = from ?? null;
-  send({ t: 'play', cards: ids });
+  // how hard I flicked them, so the table shakes the same on every screen
+  send({ t: 'play', cards: ids, speed: from?.speed ?? 0 });
 }
 
 function returnHome(gh) {
@@ -1313,7 +1404,7 @@ app.addEventListener('click', (e) => {
       sheet = act;
       return render();
     case 'poke':
-      if (el.dataset.id === state.you) return;
+      if (el.dataset.id === state.you || throwWheel) return;
       poke(el.dataset.id, state.you);
       return send({ t: 'poke', to: el.dataset.id });
     case 'close':
@@ -1673,7 +1764,10 @@ function boomQuip(kind, pile) {
   el.className = `boom-quip ${nuke ? 'nuke' : ''}`;
   el.textContent = list[boomSeq % list.length];
   el.style.top = `${pile ? Math.min(innerHeight - 110, pile.bottom + (nuke ? 140 : 40)) : innerHeight / 2}px`; // below the ATOMSCHLAG banner
-  setTimeout(() => document.body.append(el), nuke ? 1500 : 450);
+  setTimeout(() => {
+    if (document.querySelector('.blind-reveal')) return el.remove(); // a blind card has the stage
+    document.body.append(el);
+  }, nuke ? 1500 : 450);
   setTimeout(() => el.remove(), nuke ? 5200 : 3600);
 }
 
@@ -2672,7 +2766,8 @@ const QUALITY = { 2: 0.8, 7: 0.6, 10: 1, 11: 0.4, 12: 0.55, 13: 0.75, 14: 1 };
 function animatePlay(m) {
   const pile = centerOf(app.querySelector('.pile'));
   const mine = m.by === state.you;
-  const thrown = mine && launch; // my card leaves my fingers at its own size, others' start small
+  // my card leaves my fingers at its own size, others' start small; a blind card leaves where it was revealed
+  const thrown = takeReveal(m) || (mine && launch);
   const from = thrown || seatOf(m.by);
   launch?.ghost?.remove();
   if (mine) launch = null;
@@ -2683,7 +2778,7 @@ function animatePlay(m) {
   const ghost = rank === 7;
   const shiny = m.cards.some((c) => c.shiny);
   const quality = QUALITY[rank] ?? (rank - 3) / 16;
-  let power = 0.8 + quality * 0.9 + (m.cards.length - 1) * 0.55 + Math.min(0.8, (from.speed ?? 0) / 3) + (shiny ? 0.4 : 0);
+  let power = 0.8 + quality * 0.9 + (m.cards.length - 1) * 0.55 + Math.min(0.8, (m.speed ?? 0) / 3) + (shiny ? 0.4 : 0);
   if (ghost) power *= 0.6; // a ghost lands softly
   power = m.lastHand ? 4 : Math.min(3.2, nine ? Math.max(power, 1.6) : power);
   // the last card from the hand hangs in the air first and comes down like a hammer; a 9 is pressed down
@@ -2924,6 +3019,97 @@ function hammer(victim) {
   }
 }
 
+// ---------- a blind card: held up, the table holds its breath, then it flips ----------
+// How long the drumroll runs before the flip; server.js waits for the whole show (BLIND_REVEAL).
+const DRUMROLL = { card: 1300, last: 2000 };
+
+function blindReveal(m, done) {
+  const pile = centerOf(app.querySelector('.pile'));
+  const mine = m.by === state.you;
+  const card = m.cards[0];
+  const fits = m.kind === 'play';
+  const slot = mine ? app.querySelector(`[data-act="card"][data-zone="down"][data-id="${card.id}"]`) : null;
+  const start = (mine && launch) || centerOf(slot) || seatOf(m.by);
+  if (!pile || !start) return done();
+  launch?.ghost?.remove();
+  if (mine) launch = null;
+  slot?.classList.add('dragging');
+  const who = state.game?.players.find((p) => p.id === m.by);
+  const at = { x: pile.x, y: pile.y - pile.w * 0.2, w: pile.w * 1.35, angle: 0 };
+  const dim = document.createElement('div');
+  dim.className = 'br-dim';
+  dim.style.cssText = `--x:${at.x}px;--y:${at.y}px`;
+  const el = document.createElement('div');
+  el.className = 'blind-reveal tremble';
+  el.style.cssText = `left:${at.x}px;top:${at.y}px;--cw:${at.w}px`;
+  el.innerHTML = `<div class="br-card"><div class="br-flip">${cardHTML(null, 'br-back')}${cardHTML(card, 'br-face')}</div></div>
+    <div class="br-label">${mine ? '' : `${esc(who?.name ?? '')}: `}Chance <b>${Math.round(m.odds * 100)} %</b></div>`;
+  document.body.append(dim, el);
+  // what is left of an explosion makes room
+  for (const old of document.querySelectorAll('.boom, .boom-quip')) old.classList.add('make-room');
+  el.animate([{ transform: `translate(${start.x - at.x}px, ${start.y - at.y}px) scale(0.35)` }, { transform: 'none' }], { duration: 450, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
+  // a heartbeat that speeds up under a snare roll that swells
+  const roll = DRUMROLL[m.last ? 'last' : 'card'];
+  const t0 = performance.now();
+  let beat = 0;
+  const heart = () => {
+    if (performance.now() - t0 > roll) return;
+    sweep(75, 40, 0.13, 'sine', 0.5);
+    sweep(65, 35, 0.13, 'sine', 0.35, 0.17);
+    if (mine) navigator.vibrate?.([30, 120, 25]);
+    setTimeout(heart, Math.max(380, 700 - beat++ * 90));
+  };
+  heart();
+  const snare = setInterval(() => {
+    const p = (performance.now() - t0) / roll;
+    if (p > 0.35) noiseBurst(0.04, 0.03 + p * 0.1, 1900, 0.6);
+  }, 45);
+  setTimeout(() => el.classList.add('hard'), roll * 0.6);
+  setTimeout(() => {
+    clearInterval(snare);
+    el.classList.remove('tremble', 'hard');
+    el.classList.add('flipped');
+    crack(0.03, 0.35);
+    swish(1);
+  }, roll);
+  setTimeout(() => {
+    el.classList.add(fits ? 'win' : 'lose');
+    const label = el.querySelector('.br-label');
+    label.textContent = fits
+      ? m.last ? '🍀 GLÜCKSPILZ!' : m.odds < 0.5 ? '🍀 Glück gehabt!' : '✓ Passt!'
+      : m.last ? '😭 SO NAH DRAN!' : '💀 Daneben!';
+    restartClass(label, 'pop', 400);
+    if (fits) {
+      [784, 988, 1175, 1568].forEach((f, i) => blip(f, 0.22, 'triangle', i * 0.06, 0.14));
+      if (m.last || m.odds < 0.5) burst(at.x, at.y, ['🍀', '✨', '⭐'], m.last ? 16 : 8, 110);
+    } else {
+      [392, 370, 349].forEach((f, i) => blip(f, 0.22, 'sawtooth', i * 0.2, 0.08));
+      if (m.last) sweep(330, 290, 0.9, 'sawtooth', 0.08, 0.6);
+      if (mine) navigator.vibrate?.([200, 80, 300]);
+    }
+  }, roll + 380);
+  setTimeout(() => {
+    dim.remove();
+    // the card flies on from here when its move animates (takeReveal), or just goes
+    revealed = { seq: m.seq, el, ...at };
+    setTimeout(() => {
+      if (revealed?.el !== el) return;
+      revealed = null;
+      el.remove();
+    }, 1500);
+    done();
+  }, roll + 380 + (m.last ? 900 : 600));
+}
+
+// Where the move with this log entry starts, if its card was just revealed blind.
+function takeReveal(m) {
+  if (revealed?.seq !== m.seq) return null;
+  const r = revealed;
+  revealed = null;
+  r.el.remove();
+  return r;
+}
+
 function animatePickup(m) {
   const pileEl = app.querySelector('.pile');
   const pile = centerOf(pileEl);
@@ -2939,7 +3125,7 @@ function animatePickup(m) {
   const stream = document.createElement('div');
   stream.className = 'pickup-stream';
   stream.style.cssText = `left:${pile.x}px;top:${pile.y}px;--cw:${pile.w}px`;
-  const from = thrown.length ? (m.by === state.you && launch) || seatOf(m.by) : null;
+  const from = thrown.length ? takeReveal(m) || (m.by === state.you && launch) || seatOf(m.by) : null;
   const wait = thrown.length ? 950 : 150; // a card thrown in vain first lands, is rejected, then everything goes
   stream.innerHTML = cards
     .map((c, i) => {
@@ -3039,6 +3225,149 @@ function poke(to, from) {
       }
     }, t);
   });
+}
+
+// ---------- throwing things at someone's seat ----------
+// A long press on a seat opens a small wheel of things to throw; they fly over on an arc and
+// hit on every screen. A card flung into a seat counts too ('card').
+
+const THROWABLES = { tomato: '🍅', egg: '🥚', poop: '💩', rose: '🌹', beer: '🍺' };
+const THROW_HOLD_MS = 420;
+let throwWheel = null; // the open wheel: { el, to }
+let throwHold = null; // { pointerId, x, y, timer }
+
+document.addEventListener('pointerdown', (e) => {
+  if (throwWheel && !e.target.closest('.throw-wheel')) closeThrowWheel();
+  const seat = e.target.closest('.opp[data-pid]');
+  if (!seat || e.button > 0 || seat.dataset.pid === state?.you) return;
+  throwHold = {
+    pointerId: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    timer: setTimeout(() => {
+      throwHold = null;
+      suppressClick = true; // the click that ends the press is not a poke
+      openThrowWheel(seat);
+    }, THROW_HOLD_MS),
+  };
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (throwHold?.pointerId === e.pointerId && Math.hypot(e.clientX - throwHold.x, e.clientY - throwHold.y) > 10) {
+    clearTimeout(throwHold.timer);
+    throwHold = null;
+  }
+});
+
+for (const type of ['pointerup', 'pointercancel']) {
+  window.addEventListener(type, (e) => {
+    if (throwHold?.pointerId === e.pointerId) {
+      clearTimeout(throwHold.timer);
+      throwHold = null;
+    }
+    if (throwWheel && suppressClick) setTimeout(() => (suppressClick = false));
+  });
+}
+
+function openThrowWheel(seat) {
+  closeThrowWheel();
+  const r = seat.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'throw-wheel';
+  // below the seat, kept on screen
+  const x = Math.min(Math.max(r.left + r.width / 2, 110), innerWidth - 110);
+  el.style.cssText = `left:${x}px;top:${r.bottom + 8}px`;
+  el.innerHTML = Object.entries(THROWABLES)
+    .map(([kind, emoji], i) => `<button data-kind="${kind}" style="--i:${i}" aria-label="${kind}">${emoji}</button>`)
+    .join('');
+  el.addEventListener('click', (e) => {
+    const kind = e.target.closest('button')?.dataset.kind;
+    if (!kind) return;
+    const to = throwWheel.to;
+    closeThrowWheel();
+    throwAt(to, state.you, kind);
+    send({ t: 'throw', to, kind });
+  });
+  document.body.append(el);
+  throwWheel = { el, to: seat.dataset.pid };
+  navigator.vibrate?.(20);
+  blip(880, 0.06, 'triangle', 0, 0.08);
+}
+
+function closeThrowWheel() {
+  throwWheel?.el.remove();
+  throwWheel = null;
+}
+
+// The thing flies from the thrower's seat to the target on an arc, spinning, then hits.
+function throwAt(to, from, kind) {
+  const target = to === state.you ? { x: innerWidth / 2, y: (centerOf(app.querySelector('.mine')) ?? seatOf(to) ?? {}).y - 30 } : seatOf(to);
+  if (!target?.y) return;
+  const start = seatOf(from) ?? { x: innerWidth / 2, y: innerHeight + 40 };
+  const hit = { x: target.x + rand(-20, 20), y: target.y + rand(-14, 14) };
+  const el = document.createElement('div');
+  el.className = 'thrown-thing';
+  el.style.cssText = `left:${hit.x}px;top:${hit.y}px`;
+  el.innerHTML = kind === 'card' ? cardHTML(null, '', 'style="--cw:26px"') : `<span>${THROWABLES[kind] ?? '❓'}</span>`;
+  document.body.append(el);
+  const dx = start.x - hit.x;
+  const dy = start.y - hit.y;
+  const lift = Math.min(160, 60 + Math.hypot(dx, dy) * 0.3);
+  const spin = rand(360, 720) * (dx > 0 ? -1 : 1);
+  const frames = Array.from({ length: 11 }, (_, k) => {
+    const p = k / 10;
+    const y = dy * (1 - p) - Math.sin(Math.PI * p) * lift;
+    return { transform: `translate(${dx * (1 - p)}px, ${y}px) rotate(${spin * p}deg) scale(${0.7 + Math.sin(Math.PI * p) * 0.6})` };
+  });
+  const dur = 650;
+  el.animate(frames, { duration: dur, easing: 'cubic-bezier(0.3, 0.1, 0.7, 1)', fill: 'forwards' });
+  swish(1.5);
+  setTimeout(() => {
+    el.remove();
+    seatHit(to, kind, hit);
+  }, dur);
+}
+
+// What a throw does where it lands: a splat that stays on the seat for a moment, bits, a sound.
+const SPLATS = { tomato: '#d7263d', egg: '#ffd84a', poop: '#6b3d1c' };
+
+function seatHit(to, kind, at) {
+  const me = to === state.you;
+  const seat = seatEl(to);
+  if (seat) restartClass(seat, 'poked', 450);
+  if (me) navigator.vibrate?.(kind === 'rose' ? 20 : 50);
+  if (SPLATS[kind]) {
+    const splat = document.createElement('i');
+    splat.className = `splat ${kind}`;
+    splat.style.cssText = `left:${at.x}px;top:${at.y}px;--c:${SPLATS[kind]};--r:${rand(0, 360)}deg;--s:${me ? 120 : 64}px`;
+    document.body.append(splat);
+    setTimeout(() => splat.remove(), 3200);
+    particles(at.x, at.y, 'gob', 10, { spread: me ? 90 : 50, up: 10, dur: 700, style: () => `background:${SPLATS[kind]}` });
+    // wet: a low thump under a short, filtered burst of noise
+    sweep(220, 60, 0.18, 'sine', me ? 0.4 : 0.2);
+    noiseBurst(0.16, me ? 0.5 : 0.25, 700, 0.7, 'lowpass');
+    if (kind === 'egg') crack(0.03, me ? 0.35 : 0.18);
+    if (kind === 'poop') sweep(140, 70, 0.35, 'sawtooth', 0.06, 0.1);
+  } else if (kind === 'rose') {
+    burst(at.x, at.y, ['🌹', '💕', '💖'], 8, 60);
+    [1047, 1319, 1568].forEach((f, i) => blip(f, 0.4, 'sine', i * 0.08, 0.08));
+  } else if (kind === 'beer') {
+    particles(at.x, at.y, 'foam', 14, { spread: 70, up: 40, dur: 900 });
+    clink(0, me ? 0.12 : 0.06);
+    noiseBurst(0.3, me ? 0.3 : 0.15, 2500, 0.5);
+  } else {
+    // a card bonks off
+    ring(at.x, at.y, 'gold', me ? 0.9 : 0.5);
+    thud(me ? 0.5 : 0.3);
+    blip(rand(700, 900), 0.08, 'square', 0, 0.05);
+  }
+  if (me && SPLATS[kind]) {
+    const game = app.querySelector('.game');
+    if (game) {
+      game.style.setProperty('--shake', '7px');
+      restartClass(game, 'thump', 400);
+    }
+  }
 }
 
 // The 9 worked: whoever played it gloats, the victim gets the sad trombone.
@@ -3186,6 +3515,14 @@ function dropBomb(kind) {
 
 const FINALE_MS = 5600;
 let finaleUntil = 0;
+// The round's awards (game.js awards()): icon, title, what it was for.
+const ROUND_AWARDS = {
+  vacuum: ['🧹', 'Staubsauger', (n) => `${n} Karten auf einmal geschluckt`],
+  pyro: ['🧨', 'Pyromane', (n) => `${n}× den Stapel gesprengt`],
+  nine: ['😈', 'Neuner-Fiesling', (n) => `${n}× jemandem eine 9 reingedrückt`],
+  lucky: ['🍀', 'Blindflug-Ass', (n) => `${n} blinde Karten passten`],
+  pest: ['👉', 'Nervensäge', (n) => `${n}× gestupst und beworfen`],
+};
 const finaleBusy = () => Date.now() < finaleUntil;
 
 function finale() {
@@ -3193,8 +3530,10 @@ function finale() {
   const ranked = g.players.filter((p) => p.place).sort((a, b) => a.place - b.place);
   const winner = ranked[0];
   if (!winner) return;
-  finaleUntil = Date.now() + FINALE_MS;
-  setTimeout(render, FINALE_MS);
+  const awards = g.awards ?? [];
+  const ms = awards.length ? FINALE_MS + 1600 : FINALE_MS; // time to read them
+  finaleUntil = Date.now() + ms;
+  setTimeout(render, ms);
   const me = (p) => p.id === state.you;
   const name = (p) => (me(p) ? 'Du' : esc(p.name));
   const loser = g.players.find((p) => p.id === g.shithead);
@@ -3218,13 +3557,20 @@ function finale() {
       <div class="finale-title">${name(winner)} ${me(winner) ? 'hast' : 'hat'} gewonnen!</div>
       <div class="podium">${podium}</div>
       ${loserLine ? `<div class="finale-loser">${loserLine}</div>` : ''}
+      ${awards.length ? `<div class="round-awards">${awards.map((a, i) => {
+        const [icon, title, what] = ROUND_AWARDS[a.kind];
+        const p = g.players.find((q) => q.id === a.id);
+        return `<div class="round-award" style="--i:${i}"><span class="ra-icon">${icon}</span><span class="ra-text"><b>${title}: ${p ? name(p) : ''}</b><span>${what(a.n)}</span></span></div>`;
+      }).join('')}</div>` : ''}
     </div>`;
+  el.style.animationDuration = `${ms}ms`;
   document.body.append(el);
   [523, 659, 784, 1047].forEach((f, i) => blip(f, 0.25, 'triangle', 0.3 + i * 0.13, 0.2));
   [1047, 1319, 1568].forEach((f) => blip(f, 0.9, 'triangle', 0.95, 0.12));
   [784, 988, 1175, 1568].forEach((f, i) => blip(f, 0.3, 'triangle', 2.3 + i * 0.1, 0.12));
+  awards.forEach((_, i) => setTimeout(() => blip(1319 + i * 220, 0.18, 'triangle', 0, 0.12), 3900 + i * 350));
   if (me(winner)) navigator.vibrate?.([80, 60, 80, 60, 250]);
-  setTimeout(() => el.remove(), FINALE_MS);
+  setTimeout(() => el.remove(), ms);
 }
 
 // ---------- ace: the tablecloth trick ----------

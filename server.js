@@ -55,11 +55,23 @@ db.exec(`
     PRIMARY KEY (match_id, player_id)
   );
   CREATE INDEX IF NOT EXISTS match_players_by_player ON match_players (player_id, match_id);
+  -- what happened in a game: per player biggest pile taken, burns and blind cards that fit
+  -- (target ''), and per victim the 9s that made them pick up and the pokes and throws ('nine', 'pelt')
+  CREATE TABLE IF NOT EXISTS match_stats (
+    match_id INTEGER NOT NULL REFERENCES matches (id),
+    player_id TEXT NOT NULL,
+    stat TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY (match_id, player_id, stat, target_id)
+  );
   CREATE TABLE IF NOT EXISTS dex (player_id TEXT NOT NULL, card TEXT NOT NULL, at INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (player_id, card));
 `);
 const sql = {
   addMatch: db.prepare('INSERT INTO matches (room, round, at) VALUES (?, ?, ?)'),
   addMatchPlayer: db.prepare('INSERT INTO match_players VALUES (?, ?, ?, ?, ?, ?)'),
+  addMatchStat: db.prepare('INSERT INTO match_stats VALUES (?, ?, ?, ?, ?)'),
+  matchStats: db.prepare('SELECT match_id, player_id, stat, target_id, n FROM match_stats WHERE match_id IN (SELECT value FROM json_each(?))'),
   lastMatch: db.prepare('SELECT max(id) AS id FROM matches'),
   // the last 200 games that every one of the given players (a JSON array of ids) played in
   history: db.prepare(`
@@ -83,9 +95,11 @@ function profileId(key) {
 function historyOf(ids) {
   const matches = new Map();
   for (const r of sql.history.all({ ids: JSON.stringify(ids) })) {
-    if (!matches.has(r.id)) matches.set(r.id, { room: r.room, round: r.round, at: r.at, players: [] });
+    if (!matches.has(r.id)) matches.set(r.id, { room: r.room, round: r.round, at: r.at, players: [], stats: [] });
     matches.get(r.id).players.push({ id: r.player_id, name: r.name, bot: !!r.bot, place: r.place, shithead: !!r.shithead });
   }
+  // as [player, stat, target, n], to keep the message small
+  for (const r of sql.matchStats.all(JSON.stringify([...matches.keys()]))) matches.get(r.match_id).stats.push([r.player_id, r.stat, r.target_id, r.n]);
   return [...matches.values()];
 }
 
@@ -98,6 +112,11 @@ function recordMatch(room) {
     const bot = room.players.some((q) => q.id === p.id && q.bot);
     const place = p.place ?? (p.id === g.shithead ? placed + 1 : null);
     sql.addMatchPlayer.run(lastInsertRowid, p.id, p.name, bot ? 1 : 0, place, p.id === g.shithead ? 1 : 0);
+    const s = g.stats[p.id];
+    for (const stat of ['biggest', 'burns', 'blind']) if (s[stat]) sql.addMatchStat.run(lastInsertRowid, p.id, stat, '', s[stat]);
+    for (const [stat, victims] of [['nine', s.nines], ['pelt', s.pelts]]) {
+      for (const [target, n] of Object.entries(victims)) sql.addMatchStat.run(lastInsertRowid, p.id, stat, target, n);
+    }
   }
   db.exec('COMMIT');
 }
@@ -140,6 +159,10 @@ const BOT_DELAY = 1500; // plus up to 0.8 s, so bots feel like people thinking
 // how long the bomb falls before a burn explodes (BOMB in public/app.js); bots wait for it
 const BOMB_BUILDUP = { ten: 1800, four: 3200, mega: 4000 };
 const CHAOS_SPIN = 2600; // the chaos wheel spins and its effect plays out (wheel in public/app.js)
+// a blind card that may not fit is held up and revealed slowly (blindReveal in public/app.js)
+const BLIND_REVEAL = { card: 2300, last: 3100 };
+// what can be thrown at someone's seat; 'card' is a flung card bouncing off it
+const THROWABLES = ['tomato', 'egg', 'poop', 'rose', 'beer', 'card'];
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 function newCode() {
@@ -209,6 +232,9 @@ function scheduleBots(room) {
   const chaosSeq = g.chaos?.seq ?? 0;
   const afterChaos = chaosSeq && chaosSeq !== room.botChaosSeq;
   room.botChaosSeq = chaosSeq;
+  const blindSeq = g.lastBlind?.seq ?? 0;
+  const afterBlind = blindSeq && blindSeq !== room.botBlindSeq ? g.lastBlind : null;
+  room.botBlindSeq = blindSeq;
   if (room.botTimer) return;
   const isBot = (id) => room.players.some((q) => q.id === id && q.bot);
   const due =
@@ -223,7 +249,7 @@ function scheduleBots(room) {
       console.error('Bot-Fehler', err);
     }
     broadcast(room);
-  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? BOMB_BUILDUP[afterBurn] : 0) + (afterChaos ? CHAOS_SPIN : 0));
+  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? BOMB_BUILDUP[afterBurn] : 0) + (afterChaos ? CHAOS_SPIN : 0) + (afterBlind ? BLIND_REVEAL[afterBlind.last ? 'last' : 'card'] : 0));
 }
 
 function botStep(room) {
@@ -352,7 +378,20 @@ function handle(ws, msg) {
       player.pokes = (player.pokes ?? []).filter((t) => now - t < 2000);
       if (player.pokes.length >= 6) return;
       player.pokes.push(now);
+      room.game?.pelt(player.id, target.id);
       for (const q of room.players) if (q !== player && q.ws) send(q.ws, { t: 'poke', from: player.id, to: target.id });
+      return;
+    }
+    case 'throw': {
+      // something thrown at someone's seat, from a long press on it, or a flung card bouncing off it
+      const target = room.players.find((q) => q.id === msg.to);
+      if (!target || target === player || !THROWABLES.includes(msg.kind)) throw new Error('Ungültige Aktion');
+      const now = Date.now();
+      player.throws = (player.throws ?? []).filter((t) => now - t < 3000);
+      if (player.throws.length >= 6) return;
+      player.throws.push(now);
+      room.game?.pelt(player.id, target.id);
+      for (const q of room.players) if (q !== player && q.ws) send(q.ws, { t: 'throw', from: player.id, to: target.id, kind: msg.kind });
       return;
     }
     case 'doodle': {
@@ -400,7 +439,8 @@ function handle(ws, msg) {
       game.setReady(player.id);
       break;
     case 'play':
-      game.play(player.id, msg.cards);
+      // how hard the cards were flicked, so every screen shows the same landing
+      game.play(player.id, msg.cards, { speed: Math.round(Math.min(4, Math.max(0, Number(msg.speed) || 0)) * 100) / 100 });
       break;
     case 'pickup':
       game.pickUp(player.id);

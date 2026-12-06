@@ -3138,7 +3138,7 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
 
 .awards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); /* up to six, in two rows on phones */
   gap: 8px;
 }
 
@@ -4358,4 +4358,209 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   .btn:hover:not(:disabled) {
     filter: brightness(1.12);
   }
+}
+
+/* ---------- a blind card: held up over the pile, trembling, then flipped ---------- */
+
+.br-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  background: radial-gradient(circle at var(--x) var(--y), transparent 90px, rgba(0, 0, 0, 0.6) 260px);
+  animation: fade-in 0.4s ease-out both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
+.blind-reveal {
+  position: fixed;
+  z-index: 81;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.br-card {
+  position: absolute;
+  left: calc(var(--cw) * -0.5);
+  top: calc(var(--cw) * -0.7);
+  width: var(--cw);
+  height: calc(var(--cw) * 1.4);
+  perspective: 600px;
+}
+
+.blind-reveal.tremble .br-card { animation: br-tremble 0.12s linear infinite; }
+.blind-reveal.hard .br-card { animation-duration: 0.07s; }
+
+@keyframes br-tremble {
+  25% { transform: translate(-1px, 1px) rotate(-1.2deg); }
+  75% { transform: translate(1px, -1px) rotate(1.2deg); }
+}
+
+.br-flip {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.38s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+.blind-reveal.flipped .br-flip { transform: rotateY(180deg) scale(1.12); }
+
+.br-flip .card {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55);
+}
+
+.br-flip .br-face { transform: rotateY(180deg); }
+.blind-reveal.win .br-face { box-shadow: 0 0 0 3px #7dff7a, 0 0 36px rgba(125, 255, 122, 0.8); }
+.blind-reveal.lose .br-face { box-shadow: 0 0 0 3px #ff4d6d, 0 0 36px rgba(255, 77, 109, 0.8); }
+.blind-reveal.lose .br-card { animation: br-sag 0.6s ease-in 0.15s forwards; }
+
+@keyframes br-sag {
+  to { transform: translateY(14px) rotate(-8deg); }
+}
+
+.br-label {
+  position: absolute;
+  left: 0;
+  top: calc(var(--cw) * 0.82);
+  translate: -50% 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 800;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.blind-reveal.win .br-label { color: #0b2a12; background: #7dff7a; }
+.blind-reveal.lose .br-label { background: #d7263d; }
+.br-label.pop { animation: pop-in 0.35s cubic-bezier(0.2, 1.6, 0.4, 1); }
+
+/* ---------- throwing things at a seat ---------- */
+
+.throw-wheel {
+  position: fixed;
+  z-index: 75;
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  translate: -50% 0;
+  border-radius: 999px;
+  background: rgba(10, 20, 14, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15), 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.throw-wheel button {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  font-size: 24px;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  animation: pop-in 0.3s cubic-bezier(0.2, 1.6, 0.4, 1) calc(var(--i) * 0.04s) both;
+}
+
+.throw-wheel button:active { transform: scale(0.85); }
+
+.thrown-thing {
+  position: fixed;
+  z-index: 73;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.thrown-thing > * {
+  position: absolute;
+  translate: -50% -50%;
+  font-size: 30px;
+  line-height: 1;
+}
+
+.splat {
+  position: fixed;
+  z-index: 71;
+  width: var(--s);
+  height: var(--s);
+  margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+  pointer-events: none;
+  background: var(--c);
+  /* a blob with a few lumps around it */
+  border-radius: 46% 54% 40% 60% / 55% 42% 58% 45%;
+  box-shadow: calc(var(--s) * 0.42) calc(var(--s) * -0.1) 0 calc(var(--s) * -0.32) var(--c), calc(var(--s) * -0.4) calc(var(--s) * 0.22) 0 calc(var(--s) * -0.34) var(--c), calc(var(--s) * 0.1) calc(var(--s) * 0.48) 0 calc(var(--s) * -0.36) var(--c);
+  rotate: var(--r);
+  opacity: 0.85;
+  animation: splat 3.2s ease-out forwards;
+}
+
+.splat.egg { background: radial-gradient(circle at 50% 50%, #ffb800 0 26%, #fffbe8 30%); }
+
+@keyframes splat {
+  0% { transform: scale(0.2); }
+  10% { transform: scale(1.1, 0.9); }
+  18%, 70% { transform: scale(1); opacity: 0.85; }
+  100% { transform: scale(1) translateY(12px); opacity: 0; }
+}
+
+.bit2.gob { width: 8px; height: 8px; }
+
+/* ---------- the round's awards in the finale, rivalries in the stats ---------- */
+
+.round-awards {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+
+.round-award {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  text-align: left;
+  background: rgba(255, 227, 154, 0.14);
+  border: 1px solid rgba(246, 196, 83, 0.35);
+  animation: award-in 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) calc(3.9s + var(--i) * 0.35s) both;
+}
+
+.round-award .ra-icon { font-size: 26px; }
+.round-award .ra-text { display: grid; min-width: 0; }
+.round-award b { font-size: 14px; color: #fff3c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.round-award .ra-text > span { font-size: 12px; color: rgba(243, 247, 244, 0.75); }
+
+.rivals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.rival {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  background: rgba(255, 255, 255, 0.06);
+  animation: award-in 0.45s ease-out calc(var(--i) * 0.06s) both;
+}
+
+.rival .ricon { font-size: 20px; }
+
+.boom.make-room,
+.boom-quip.make-room {
+  opacity: 0;
+  transition: opacity 0.3s;
 }

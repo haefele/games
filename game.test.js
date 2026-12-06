@@ -207,6 +207,39 @@ test('a face-down card that does not fit goes to the hand with the pile', () => 
   assert.equal(g.turn, 'p1');
 });
 
+test('a blind card carries the odds it had before it was revealed, and whether it was the last one', () => {
+  const [d1, d2] = [c(13), c(4)];
+  const g = setup([{ down: [d1, d2] }, { hand: [3] }, { down: [c(5)] }], { pile: [6, 8] });
+  g.play('p0', [d1.id]);
+  // on an 8: 2, 7, 8, 9, 10, J, Q, K and A fit; on the K it became, only six would
+  assert.deepEqual({ ...g.log.at(-1), seq: 0, text: '' }, { seq: 0, text: '', kind: 'play', by: 'p0', cards: [d1], blind: true, odds: 9 / 13, last: false });
+  assert.equal(g.lastBlind.seq, g.log.at(-1).seq);
+  g.pickUp('p1');
+  g.play('p2', [g.players[2].down[0].id]);
+  const flip = g.log.findLast((e) => e.kind === 'play'); // p2 is out, so a finish entry follows
+  assert.equal(flip.last, true);
+  assert.equal(flip.odds, 1, 'anything fits on an empty pile');
+  assert.notEqual(g.lastBlind.seq, flip.seq, 'no suspense when it cannot fail');
+});
+
+test('a 9 counts for whoever played it only when it made the next one pick up', () => {
+  const g = setup([{ hand: [9, 4, 4, 12] }, { hand: [3, 5] }, { hand: [9, 6] }], { pile: [3] });
+  g.play('p0', [g.players[0].hand[0].id]);
+  g.pickUp('p1');
+  g.play('p2', [g.players[2].hand.find((x) => x.rank === 9).id]);
+  // the 9 was answered with two 4s, so the pickup after that is not the 9's doing
+  g.play('p0', g.players[0].hand.filter((x) => x.rank === 4).map((x) => x.id));
+  g.pickUp('p1');
+  assert.deepEqual(g.stats.p0.nines, { p1: 1 });
+  assert.deepEqual(g.stats.p2.nines, {});
+  assert.equal(g.stats.p1.biggest, 3, 'the biggest pile taken, not the total');
+  g.pelt('p2', 'p1');
+  g.pelt('p2', 'nobody');
+  assert.deepEqual(g.stats.p2.pelts, { p1: 1 });
+  g.stats.p1.biggest = 7;
+  assert.deepEqual(g.awards(), [{ kind: 'vacuum', id: 'p1', n: 7 }], 'one forced pickup is not enough for the 9 award');
+});
+
 test('finished players are skipped and the last one left is the Shithead', () => {
   const last = c(13);
   const g = setup([{ hand: [last] }, { hand: [3, 4] }, { hand: [3, 5] }], { pile: [6] });
