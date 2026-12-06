@@ -894,6 +894,7 @@ document.addEventListener('pointerdown', (e) => {
     swap: !!me && g.phase === 'swap' && !me.ready && gh.el.dataset.zone !== 'down',
   });
   el.classList.remove('loose', 'ready');
+  grabSound();
   drag = gh;
 });
 
@@ -937,6 +938,7 @@ function startGhost(gh) {
     hh: rect.height / 2,
   });
   ghosts.add(gh);
+  grabSound();
   if (!physicsRunning) {
     physicsRunning = true;
     let last = performance.now();
@@ -944,9 +946,56 @@ function startGhost(gh) {
       const dt = Math.min(40, now - last);
       last = now;
       for (const g of ghosts) stepGhost(g, dt, now);
+      airSound(Math.max(0, ...[...ghosts].map(airOf)));
       if (ghosts.size) requestAnimationFrame(tick);
       else physicsRunning = false;
     });
+  }
+}
+
+// ---------- card sounds: a snap when grabbed, air rushing past while it moves, a swish when thrown ----------
+
+const grabSound = () => {
+  crack(0.012, 0.12);
+  noiseBurst(0.05, 0.07, 3000, 0.8);
+};
+const swish = (speed) => noiseBurst(0.12 + Math.min(speed, 4) * 0.03, Math.min(0.2, 0.05 + speed * 0.04), 1200 + Math.min(speed, 4) * 500, 1.4);
+const edgeTick = (speed) => speed > 0.25 && blip(rand(1800, 2400), 0.04, 'triangle', 0, Math.min(0.1, speed * 0.04));
+const slideSound = () => noiseBurst(0.14, 0.05, 1400, 0.7, 'lowpass');
+
+// How loud a card whooshes: its speed, plus its spin, which flutters twice per turn.
+function airOf(gh) {
+  if (gh.returning || gh.parked) return 0;
+  return Math.hypot(gh.vx, gh.vy) + Math.abs(gh.av) * (0.2 + 0.8 * Math.abs(Math.sin((gh.angle * Math.PI) / 90))) * 0.6;
+}
+
+// One looping noise for all cards in the air, following the busiest one; it stops when none is left.
+let air = null;
+function airSound(level) {
+  if (!audio) return;
+  if (!air && (!level || muted)) return;
+  if (!air) {
+    const buffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    const filter = audio.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 0.9;
+    const gain = audio.createGain();
+    gain.gain.value = 0;
+    src.connect(filter).connect(gain).connect(audio.destination);
+    src.start();
+    air = { src, filter, gain };
+  }
+  const t = audio.currentTime;
+  air.gain.gain.setTargetAtTime(muted ? 0 : Math.min(0.1, level * 0.035), t, 0.02);
+  air.filter.frequency.setTargetAtTime(500 + Math.min(level, 4) * 600, t, 0.02);
+  if (!ghosts.size) {
+    air.src.stop(t + 0.2);
+    air = null;
   }
 }
 
@@ -980,11 +1029,13 @@ function stepGhost(gh, dt, now) {
     gh.av *= Math.pow(0.9975, dt);
     // bounce off the screen edges
     if (gh.cx < gh.hw || gh.cx > innerWidth - gh.hw) {
+      edgeTick(Math.abs(gh.vx));
       gh.cx = Math.min(Math.max(gh.cx, gh.hw), innerWidth - gh.hw);
       gh.vx *= -0.7;
       gh.av += gh.vy * 0.4 * Math.sign(gh.cx - innerWidth / 2);
     }
     if (gh.cy < gh.hh || gh.cy > innerHeight - gh.hh) {
+      edgeTick(Math.abs(gh.vy));
       gh.cy = Math.min(Math.max(gh.cy, gh.hh), innerHeight - gh.hh);
       gh.vy *= -0.7;
       gh.av -= gh.vx * 0.4 * Math.sign(gh.cy - innerHeight / 2);
@@ -1077,6 +1128,7 @@ function release(e, allowDrop) {
   const span = Math.max(16, lastSample.t - first.t);
   const vx = (lastSample.x - first.x) / span;
   const vy = (lastSample.y - first.y) / span;
+  if (Math.hypot(vx, vy) > 0.5) swish(Math.hypot(vx, vy));
   const flick = vy < -0.4 && e.clientY < gh.y0 - 30;
   if (allowDrop && gh.canPlay && (overTable(e.clientY) || flick) && ws?.readyState === WebSocket.OPEN) {
     selected.clear();
@@ -1176,6 +1228,7 @@ function returnHome(gh) {
   const target = card?.getBoundingClientRect();
   gh.ghost.style.transition = 'transform 0.45s cubic-bezier(0.2, 0.8, 0.3, 1.1), opacity 0.45s';
   if (target) {
+    slideSound();
     const x = target.left + target.width / 2 - gh.home.x;
     const y = target.top + target.height / 2 - gh.home.y;
     gh.ghost.style.transform = `translate(${x}px, ${y}px) rotate(${Math.round(gh.angle / 360) * 360}deg)`;
@@ -2135,39 +2188,46 @@ function tapTable(kind, x, y) {
 
 // ---------- end of round: the Shithead ceremony ----------
 
+// A fart is a train of flaps: the air pushes the cheeks open and they slap shut, unevenly, 60 to
+// 130 times a second, lower as it runs out, and sputtering at the end. Each one comes out different.
 function fartSound() {
   if (muted || !audio) return;
-  const t = audio.currentTime;
-  const out = audio.createGain();
-  out.gain.value = 0.9;
-  out.connect(audio.destination);
-  // two wobbly, buzzing blasts: a sawtooth whose pitch is shaken by a fast LFO, through a resonant low-pass
-  for (const [start, len, base] of [[0, 0.55, 95], [0.62, 0.9, 80]]) {
-    const osc = audio.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(base, t + start);
-    osc.frequency.linearRampToValueAtTime(base * 0.55, t + start + len);
-    const lfo = audio.createOscillator();
-    lfo.frequency.setValueAtTime(22, t + start);
-    lfo.frequency.linearRampToValueAtTime(11, t + start + len);
-    const depth = audio.createGain();
-    depth.gain.value = base * 0.35;
-    lfo.connect(depth).connect(osc.frequency);
-    const filter = audio.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 520;
-    filter.Q.value = 6;
-    const gain = audio.createGain();
-    gain.gain.setValueAtTime(0.001, t + start);
-    gain.gain.exponentialRampToValueAtTime(0.8, t + start + 0.03);
-    gain.gain.setValueAtTime(0.8, t + start + len * 0.6);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + start + len);
-    osc.connect(filter).connect(gain).connect(out);
-    for (const node of [osc, lfo]) {
-      node.start(t + start);
-      node.stop(t + start + len + 0.05);
+  const sr = audio.sampleRate;
+  const buffer = audio.createBuffer(1, Math.ceil(sr * 1.5), sr);
+  const data = buffer.getChannelData(0);
+  // a short one, then the long one: start, length, pitch at the start and at the end
+  for (const [start, len, f1, f2] of [[0, 0.22, 130, 110], [0.3, 1.1, 115, 60]]) {
+    const phase = rand(0, 6);
+    let t = start;
+    while (t < start + len) {
+      const p = (t - start) / len;
+      const env = Math.min(1, p * 20) * (p < 0.6 ? 1 : 1 - (p - 0.6) / 0.4);
+      const f = (f1 + (f2 - f1) * p) * (1 + 0.12 * Math.sin(phase + p * 17));
+      // one flap rings briefly at about twice the flapping rate
+      const ring = f * rand(1.8, 2.4);
+      const amp = env * rand(0.55, 1);
+      const i0 = Math.floor(t * sr);
+      for (let i = 0; i < sr * 0.015 && i0 + i < data.length; i++) {
+        const x = i / sr;
+        data[i0 + i] += amp * Math.exp(-x * 320) * Math.sin(2 * Math.PI * ring * x);
+      }
+      const sputter = p > 0.7 ? Math.random() * (p - 0.7) * 12 : 0;
+      t += (1 + rand(-0.18, 0.18) + sputter) / f;
     }
   }
+  // air rattling through each flap, and a soft clip that makes it fat
+  let hiss = 0;
+  for (let i = 0; i < data.length; i++) {
+    hiss += (Math.random() * 2 - 1 - hiss) * 0.08;
+    data[i] = Math.tanh((data[i] + hiss * Math.abs(data[i]) * 1.5) * 1.6) * 0.8;
+  }
+  const src = audio.createBufferSource();
+  src.buffer = buffer;
+  const filter = audio.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 1100;
+  src.connect(filter).connect(audio.destination);
+  src.start();
 }
 
 function ceremony() {
