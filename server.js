@@ -39,8 +39,7 @@ const rooms = new Map();
 // player id is derived from it, so ids can be shown to everyone without letting anyone take
 // over someone else's seat.
 
-// on a Box the database lives in the deployment's data directory, which survives redeploys
-const DB_FILE = process.env.DB_FILE || join(process.env.AMP_DEPLOYMENT_DATA_DIRECTORY || join(import.meta.dirname, 'data'), 'shithead.db');
+const DB_FILE = process.env.DB_FILE || join(import.meta.dirname, 'data', 'shithead.db');
 mkdirSync(dirname(DB_FILE), { recursive: true });
 const db = new DatabaseSync(DB_FILE);
 db.exec(`
