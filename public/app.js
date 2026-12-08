@@ -1405,8 +1405,7 @@ app.addEventListener('click', (e) => {
       return render();
     case 'poke':
       if (el.dataset.id === state.you || throwWheel) return;
-      poke(el.dataset.id, state.you);
-      return send({ t: 'poke', to: el.dataset.id });
+      return hitSeatWith(el.dataset.id, tapKind);
     case 'close':
       // The backdrop closes the sheet, taps inside the sheet itself don't.
       if (el.classList.contains('sheet-bg') && e.target.closest('.sheet')) return;
@@ -3230,8 +3229,21 @@ function poke(to, from) {
 // ---------- throwing things at someone's seat ----------
 // A long press on a seat opens a small wheel of things to throw; they fly over on an arc and
 // hit on every screen. A card flung into a seat counts too ('card').
+// What is picked in the wheel (the finger included) is what a plain tap on a seat does from then on.
 
 const THROWABLES = { tomato: '🍅', egg: '🥚', poop: '💩', rose: '🌹', beer: '🍺' };
+const WHEEL = { poke: '👉', ...THROWABLES };
+let tapKind = WHEEL[localStorage.getItem('shithead-tap')] ? localStorage.getItem('shithead-tap') : 'poke';
+
+function hitSeatWith(to, kind) {
+  if (kind === 'poke') {
+    poke(to, state.you);
+    return send({ t: 'poke', to });
+  }
+  throwAt(to, state.you, kind);
+  send({ t: 'throw', to, kind });
+}
+
 const THROW_HOLD_MS = 420;
 let throwWheel = null; // the open wheel: { el, to }
 let throwHold = null; // { pointerId, x, y, timer }
@@ -3275,18 +3287,19 @@ function openThrowWheel(seat) {
   const el = document.createElement('div');
   el.className = 'throw-wheel';
   // below the seat, kept on screen
-  const x = Math.min(Math.max(r.left + r.width / 2, 110), innerWidth - 110);
+  const x = Math.min(Math.max(r.left + r.width / 2, 140), innerWidth - 140);
   el.style.cssText = `left:${x}px;top:${r.bottom + 8}px`;
-  el.innerHTML = Object.entries(THROWABLES)
-    .map(([kind, emoji], i) => `<button data-kind="${kind}" style="--i:${i}" aria-label="${kind}">${emoji}</button>`)
+  el.innerHTML = Object.entries(WHEEL)
+    .map(([kind, emoji], i) => `<button data-kind="${kind}" class="${kind === tapKind ? 'on' : ''}" style="--i:${i}" aria-label="${kind}">${emoji}</button>`)
     .join('');
   el.addEventListener('click', (e) => {
     const kind = e.target.closest('button')?.dataset.kind;
     if (!kind) return;
     const to = throwWheel.to;
     closeThrowWheel();
-    throwAt(to, state.you, kind);
-    send({ t: 'throw', to, kind });
+    tapKind = kind;
+    localStorage.setItem('shithead-tap', kind);
+    hitSeatWith(to, kind);
   });
   document.body.append(el);
   throwWheel = { el, to: seat.dataset.pid };

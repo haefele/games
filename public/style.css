@@ -4469,6 +4469,8 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   animation: pop-in 0.3s cubic-bezier(0.2, 1.6, 0.4, 1) calc(var(--i) * 0.04s) both;
 }
 
+.throw-wheel button.on { box-shadow: inset 0 0 0 2px #ffd84a; }
+
 .throw-wheel button:active { transform: scale(0.85); }
 
 .thrown-thing {
