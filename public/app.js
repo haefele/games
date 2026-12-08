@@ -15,6 +15,7 @@ let connected = false;
 let retry = 0;
 let retryTimer = null;
 let replaced = false;
+let version = null; // of the page the server serves; a new deploy changes it
 // Who I am: a secret key made on the first visit. The server derives my player id from it,
 // so I get my seat in my rooms back, my history and my shiny collection on every visit.
 const myKey =
@@ -104,6 +105,9 @@ function setRoom(code) {
 function onMessage(msg) {
   switch (msg.t) {
     case 'me':
+      // reconnected to a server that serves a newer page: load it
+      if (version && msg.v !== version) return location.reload();
+      version = msg.v;
       myId = msg.id;
       if (msg.history) matchHistory = msg.history;
       if (msg.dex) dex = msg.dex;

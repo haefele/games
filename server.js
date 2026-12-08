@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,6 +19,12 @@ const TYPES = {
   '.mp3': 'audio/mpeg',
   '.ogg': 'audio/ogg',
 };
+
+// What the browser runs. Open pages reconnect after a deploy, see a different version and reload.
+const VERSION = createHash('sha256')
+  .update(['index.html', 'app.js', 'style.css'].map((f) => readFileSync(join(PUBLIC, f), 'utf8')).join('\0'))
+  .digest('hex')
+  .slice(0, 12);
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -322,7 +328,7 @@ function handle(ws, msg) {
   // the first message of every connection says who this is
   if (msg.t === 'hello') {
     ws.profile = profileId(msg.key);
-    send(ws, { t: 'me', id: ws.profile, ...personal(ws, [ws.profile]) });
+    send(ws, { t: 'me', id: ws.profile, v: VERSION, ...personal(ws, [ws.profile]) });
     return;
   }
   if (!ws.profile) throw new Error('Unbekannter Spieler');
