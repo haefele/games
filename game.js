@@ -336,9 +336,10 @@ export class Game {
       this.burned += this.pile.length;
       this.graveyard.push(...this.pile);
       this.addLog(rank === 10 ? `💥 BOOM! ${p.name} sprengt den Stapel mit einer 10!` : `💥 BOOM! Vier gleiche – ${p.name} sprengt den Stapel!`, 'burn');
-      // all four 10s at once (or more, with two decks): a mega blast, purely for the show
+      // all four 10s at once (or more, with two decks): a mega blast, purely for the show;
+      // every 10 drops its own bomb, up to four
       const kind = rank === 10 ? (cards.length >= 4 ? 'mega' : 'ten') : 'four';
-      this.lastBurn = { seq: this.seq, cards: this.pile.slice(-6), kind };
+      this.lastBurn = { seq: this.seq, cards: this.pile.slice(-6), kind, bombs: rank === 10 ? Math.min(cards.length, 4) : 1 };
       this.stats[p.id].burns++;
       this.lastPlay = null;
       this.pile = [];

@@ -118,6 +118,7 @@ test('all four 10s at once are a mega blast, and the turn passes like after any 
   const g2 = setup([{ hand: [c(10), c(10), 5] }, { hand: [3] }], { pile: [8] });
   g2.play('p0', g2.players[0].hand.filter((x) => x.rank === 10).map((x) => x.id));
   assert.equal(g2.lastBurn.kind, 'ten', 'two 10s are an ordinary blast');
+  assert.equal(g2.lastBurn.bombs, 2, 'with a bomb for each 10');
 });
 
 test('four of a kind looks through 7s', () => {

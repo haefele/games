@@ -3968,15 +3968,15 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
   animation: follow-pulse 0.45s ease-in-out infinite alternate;
 }
 
-/* ---------- all four 10s at once: four bombs, a chain of blasts, then the mega blast ---------- */
+/* ---------- several 10s at once: a bomb each, a chain of blasts, then the big one (all four: the mega blast) ---------- */
 
-.mega-slot {
+.bomb-slot {
   position: absolute;
   width: 0;
   height: 0;
 }
 
-.bomb-drop.mega .cartoon-bomb {
+.bomb-drop.multi .cartoon-bomb {
   font-size: 54px;
 }
 

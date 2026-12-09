@@ -44,7 +44,7 @@ let fireStart = 0;
 let prevPileIds = new Set();
 let muted = localStorage.getItem('shithead-muted') === '1';
 let audio = null;
-let boomPending = null; // 'ten' | 'four' | 'mega'
+let boomPending = null; // the burn whose bomb still has to drop: { kind: 'ten' | 'four' | 'mega', bombs }
 let boomSeq = 0; // the server's number for that blast, so every screen shows the same quip
 let pendingMoves = []; // plays and pickups to animate once the table is rendered
 let launch = null; // where my last played card left my fingers
@@ -228,7 +228,7 @@ function onState(msg) {
       const boomAt = Date.now() + fuse;
       burning = { cards: newBurn.cards, boomAt, until: boomAt + 1100 };
       fireStart = boomAt;
-      boomPending = newBurn.kind;
+      boomPending = newBurn;
       boomSeq = newBurn.seq;
     }
     if (g.slot && g.slot.seq > seen.slot) {
@@ -356,9 +356,9 @@ function render() {
   toasts.style.top = table ? `${table.getBoundingClientRect().top + 6}px` : '';
   for (const m of pendingMoves.splice(0)) animateMove(m);
   if (boomPending) {
-    const kind = boomPending;
+    const { kind, bombs } = boomPending;
     boomPending = null;
-    dropBomb(kind);
+    dropBomb(kind, bombs);
   }
   // order at the end of a round: the last bomb, then who won and how, then the Shithead ceremony
   if (finalePending && !bombBusy()) {
@@ -1665,12 +1665,12 @@ function boomSound(nuke) {
 const FIRE_SECONDS = 9;
 const rand = (min, max) => min + Math.random() * (max - min);
 
-// All four 10s at once: each 10 goes off on its own in a quick chain, then everything at
-// once: the atomic mushroom and the fireworks together, and the whole room jumps.
-function megaBoom() {
+// Several 10s at once: each 10 goes off on its own in a quick chain, then the big blast.
+// All four: the atomic mushroom and the fireworks together, and the whole room jumps.
+function chainBoom(kind, spots) {
   const pile = document.querySelector('.pile')?.getBoundingClientRect();
   const at = pile ? { x: pile.left + pile.width / 2, y: pile.top + pile.height / 2, w: pile.width } : { x: innerWidth / 2, y: innerHeight * 0.45, w: 80 };
-  MEGA_SPOTS.forEach(([dx, dy], i) => setTimeout(() => {
+  spots.forEach(([dx, dy], i) => setTimeout(() => {
     const x = at.x + dx * at.w;
     const y = at.y + dy * at.w;
     const el = document.createElement('div');
@@ -1685,9 +1685,9 @@ function megaBoom() {
   }, i * 170));
   setTimeout(() => {
     render(); // the pile is gone now
-    boom('mega');
-    meteor(at, true);
-  }, MEGA_SPOTS.length * 170 + 60);
+    boom(kind);
+    if (kind === 'mega') meteor(at, true);
+  }, bombChain(spots.length));
 }
 
 function boom(kind) {
@@ -1756,8 +1756,15 @@ const MEGA_QUIPS = [
   'Die Versicherung zahlt das nicht.', 'Mama, ich hab die Welt kaputt gemacht.', 'Zehn, Zehn, Zehn, Zehn – und tschüss, Planet.',
   'Die Nachbarn haben die Polizei gerufen. Und den Papst.',
 ];
-// where the four 10s lie on the pile and go off one by one, in pile widths from its center
-const MEGA_SPOTS = [[-0.9, 0.25], [-0.3, -0.3], [0.3, 0.3], [0.9, -0.25]];
+// where two, three or four 10s lie on the pile and go off one by one, in pile widths from its center
+const BOMB_SPOTS = {
+  1: [[0, 0]],
+  2: [[-0.7, 0.2], [0.7, -0.2]],
+  3: [[-0.9, 0.25], [0, -0.3], [0.9, 0.2]],
+  4: [[-0.9, 0.25], [-0.3, -0.3], [0.3, 0.3], [0.9, -0.25]],
+};
+// how long that chain takes before the big blast; the server's bombWait matches
+const bombChain = (n) => (n > 1 ? n * 170 + 60 : 0);
 
 // A wisecrack slapped onto the table after every blast.
 function boomQuip(kind, pile) {
@@ -2826,7 +2833,7 @@ function animatePlay(m) {
     if (rank === 2) rewind(pile, els.at(-1));
     if (ghost) {
       particles(pile.x, pile.y, 'wisp', 7, { spread: pile.w * 0.9, up: 90, dur: 1600 });
-      ghostShow(pile, !m.burned && m.next);
+      ghostShow(pile, !m.burned && m.next, m.cards.length);
     }
     if (shiny) shinyBurst(pile);
     if (m.lastHand) meteor(pile, mine);
@@ -2867,8 +2874,8 @@ function rewind(at, card) {
 
 // A 7 lets a ghost out: the lights flicker cold, it loops around the pile while the card
 // under the 7 lights up (that is what counts now), then it slips into whoever is next.
-function ghostShow(pile, next) {
-  theremin();
+// Several 7s at once let out one ghost each, spread evenly around the loop.
+function ghostShow(pile, next, count = 1) {
   const dim = document.createElement('div');
   dim.className = 'ghost-dim';
   document.body.append(dim);
@@ -2876,24 +2883,27 @@ function ghostShow(pile, next) {
   const under = state.game?.pile.findLast((c) => c.rank !== 7);
   const seen = under && app.querySelector(`.pile > .card[data-cid="${under.id}"]`);
   if (seen) setTimeout(() => restartClass(seen, 'seen-through', 1500), 450);
-  const el = document.createElement('div');
-  el.className = 'spook';
-  el.style.cssText = `left:${pile.x}px;top:${pile.y}px`;
-  el.innerHTML = '<div class="spook-body"><i class="eye"></i><i class="eye r"></i><i class="mouth"></i></div>';
-  document.body.append(el);
-  // out of the pile, one loop around it, then off to the next player (or up and away)
   const r = pile.w * 1.1;
   const to = (next && seatOf(next)) || { x: pile.x, y: pile.y - innerHeight * 0.6 };
-  const frames = [{ offset: 0, transform: 'translate(0, 0) scale(0.2)', opacity: 0 }];
-  for (let k = 0; k <= 12; k++) {
-    const a = -Math.PI / 2 - (k / 12) * Math.PI * 2;
-    const x = Math.cos(a) * r;
-    frames.push({ offset: 0.15 + (k / 12) * 0.55, transform: `translate(${x}px, ${Math.sin(a) * r * 0.8}px) scale(1) rotate(${-x / 6}deg)`, opacity: 1 });
+  for (let j = 0; j < count; j++) {
+    setTimeout(theremin, j * 220); // a choir of them
+    const el = document.createElement('div');
+    el.className = 'spook';
+    el.style.cssText = `left:${pile.x}px;top:${pile.y}px`;
+    el.innerHTML = '<div class="spook-body"><i class="eye"></i><i class="eye r"></i><i class="mouth"></i></div>';
+    document.body.append(el);
+    // out of the pile, one loop around it, then off to the next player (or up and away)
+    const frames = [{ offset: 0, transform: 'translate(0, 0) scale(0.2)', opacity: 0 }];
+    for (let k = 0; k <= 12; k++) {
+      const a = -Math.PI / 2 - (k / 12 + j / count) * Math.PI * 2;
+      const x = Math.cos(a) * r;
+      frames.push({ offset: 0.15 + (k / 12) * 0.55, transform: `translate(${x}px, ${Math.sin(a) * r * 0.8}px) scale(1) rotate(${-x / 6}deg)`, opacity: 1 });
+    }
+    frames.push({ offset: 0.92, transform: `translate(${to.x - pile.x}px, ${to.y - pile.y}px) scale(0.8)`, opacity: 1 });
+    frames.push({ offset: 1, transform: `translate(${to.x - pile.x}px, ${to.y - pile.y}px) scale(0.1)`, opacity: 0 });
+    el.animate(frames, { duration: 2200, easing: 'ease-in-out', fill: 'forwards' });
+    setTimeout(() => el.remove(), 2250);
   }
-  frames.push({ offset: 0.92, transform: `translate(${to.x - pile.x}px, ${to.y - pile.y}px) scale(0.8)`, opacity: 1 });
-  frames.push({ offset: 1, transform: `translate(${to.x - pile.x}px, ${to.y - pile.y}px) scale(0.1)`, opacity: 0 });
-  el.animate(frames, { duration: 2200, easing: 'ease-in-out', fill: 'forwards' });
-  setTimeout(() => el.remove(), 2250);
   if (!next) return;
   setTimeout(() => {
     const seat = seatEl(next);
@@ -3472,10 +3482,12 @@ function siren(dur, vol = 0.08) {
   osc.stop(t + dur);
 }
 
-function dropBomb(kind) {
+function dropBomb(kind, bombs = 1) {
   const b = BOMB[kind] ?? BOMB.ten;
   const nuke = kind === 'four';
   const mega = kind === 'mega';
+  const spots = BOMB_SPOTS[mega ? 4 : bombs] ?? BOMB_SPOTS[1];
+  const multi = spots.length > 1;
   const total = fuseTime(kind);
   const land = (b.delay + b.fall) / 1000;
   const mine = burning;
@@ -3483,7 +3495,7 @@ function dropBomb(kind) {
   const x = pile ? pile.left + pile.width / 2 : innerWidth / 2;
   const y = pile ? pile.top + pile.height / 2 : innerHeight * 0.45;
   const el = document.createElement('div');
-  el.className = `bomb-drop ${nuke ? 'nuke' : ''} ${mega ? 'mega' : ''}`;
+  el.className = `bomb-drop ${nuke ? 'nuke' : ''} ${mega ? 'mega' : ''} ${multi ? 'multi' : ''}`;
   el.style.cssText = `left:${x}px;top:${y}px;--cw-pile:${pile?.width ?? 80}px;--fx:${x}px;--fy:${y}px;--delay:${b.delay}ms;--fall:${b.fall}ms;--step:${b.step}ms;--total:${total}ms`;
   const bomb = nuke
     ? '<div class="nuke-bomb"><i class="fin"></i><i class="body"></i><i class="sym">☢</i><i class="light"></i></div>'
@@ -3491,20 +3503,20 @@ function dropBomb(kind) {
   const countdown = [3, 2, 1]
     .map((n, i) => `<span style="animation-delay:calc(var(--delay) + var(--fall) + var(--step) * ${i})">${n}</span>`)
     .join('');
-  // four 10s: four bombs rain down one after another onto the spots where they will go off
+  // several 10s: one bomb each rains down, one after another, onto the spot where it will go off
   const pw = pile?.width ?? 80;
-  const bombs = mega
-    ? MEGA_SPOTS.map(([dx, dy], i) => `<div class="mega-slot" style="left:${dx * pw}px;top:${dy * pw}px;--delay:${b.delay - (MEGA_SPOTS.length - 1 - i) * 180}ms"><div class="bomb-shadow"></div><div class="bomb-fall"><div class="bomb-body">${bomb}</div></div></div>`).join('')
-    : `<div class="bomb-shadow"></div><div class="bomb-fall"><div class="bomb-body">${bomb}</div></div>`;
+  const slots = spots
+    .map(([dx, dy], i) => `<div class="bomb-slot" style="left:${dx * pw}px;top:${dy * pw}px;--delay:${b.delay - (spots.length - 1 - i) * 180}ms"><div class="bomb-shadow"></div><div class="bomb-fall"><div class="bomb-body">${bomb}</div></div></div>`)
+    .join('');
   const alarm = nuke ? '☢ ATOMALARM ☢' : mega ? '💥 MEGA-ALARM 💥' : '';
   el.innerHTML = `<div class="tension"></div>${alarm ? `<div class="alarm"></div><div class="alarm-text">${alarm}</div>` : ''}
-    ${bombs}<div class="countdown">${countdown}</div>`;
+    ${slots}<div class="countdown">${countdown}</div>`;
   document.body.append(el);
 
   if (nuke || mega) siren(b.delay / 1000);
   if (!nuke) hiss(total / 1000);
   // falling whistle and thud, once per bomb
-  const drops = mega ? MEGA_SPOTS.map((_, i) => (MEGA_SPOTS.length - 1 - i) * -0.18) : [0];
+  const drops = spots.map((_, i) => (spots.length - 1 - i) * -0.18);
   for (const d of drops) {
     sweep(nuke ? 2600 : 1800, nuke ? 300 : 500, b.fall / 1000, 'sine', 0.12, b.delay / 1000 + d);
     sweep(170, 40, 0.35, 'sine', 0.7, land + d);
@@ -3513,8 +3525,8 @@ function dropBomb(kind) {
   for (let k = 0; k < 3; k++) blip(k === 2 ? 1500 : 1000, 0.08, 'square', land + (k * b.step) / 1000, 0.12);
   setTimeout(() => navigator.vibrate?.(40), b.delay + b.fall);
 
-  // four 10s go off one by one first; the pile is blown away with the big blast after them
-  const chain = mega ? MEGA_SPOTS.length * 170 + 60 : 0;
+  // several 10s go off one by one first; the pile is blown away with the big blast after them
+  const chain = bombChain(spots.length);
   setTimeout(() => {
     el.remove();
     if (burning === mine) {
@@ -3523,7 +3535,7 @@ function dropBomb(kind) {
       fireStart = burning.boomAt;
     }
     render();
-    if (mega) megaBoom();
+    if (multi) chainBoom(kind, spots);
     else boom(kind);
   }, total);
   setTimeout(render, total + chain + 1100); // the end of a round waits for the blast

@@ -162,8 +162,10 @@ function catchShinies(room) {
 
 const BOT_NAMES = ['Robo-Rudi', 'Blech-Bernd', 'Chip-Charlotte', 'Byte-Benno', 'Servo-Susi', 'Bit-Brigitte', 'Kolben-Klaus'];
 const BOT_DELAY = 1500; // plus up to 0.8 s, so bots feel like people thinking
-// how long the bomb falls before a burn explodes (BOMB in public/app.js); bots wait for it
-const BOMB_BUILDUP = { ten: 1800, four: 3200, mega: 4000 };
+// how long the bomb falls before a burn explodes (BOMB in public/app.js), plus the chain when
+// several 10s go off one by one (bombChain there); bots wait for it
+const BOMB_BUILDUP = { ten: 1800, four: 3200, mega: 3200 };
+const bombWait = (burn) => BOMB_BUILDUP[burn.kind] + (burn.bombs > 1 ? burn.bombs * 170 + 60 : 0);
 const CHAOS_SPIN = 2600; // the chaos wheel spins and its effect plays out (wheel in public/app.js)
 // a blind card that may not fit is held up and revealed slowly (blindReveal in public/app.js)
 const BLIND_REVEAL = { card: 2300, last: 3100 };
@@ -233,7 +235,7 @@ function scheduleBots(room) {
   const g = room.game;
   if (!g) return;
   const burnSeq = g.lastBurn?.seq ?? 0;
-  const afterBurn = burnSeq && burnSeq !== room.botBurnSeq ? g.lastBurn.kind : null;
+  const afterBurn = burnSeq && burnSeq !== room.botBurnSeq ? g.lastBurn : null;
   room.botBurnSeq = burnSeq;
   const chaosSeq = g.chaos?.seq ?? 0;
   const afterChaos = chaosSeq && chaosSeq !== room.botChaosSeq;
@@ -255,7 +257,7 @@ function scheduleBots(room) {
       console.error('Bot-Fehler', err);
     }
     broadcast(room);
-  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? BOMB_BUILDUP[afterBurn] : 0) + (afterChaos ? CHAOS_SPIN : 0) + (afterBlind ? BLIND_REVEAL[afterBlind.last ? 'last' : 'card'] : 0));
+  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? bombWait(afterBurn) : 0) + (afterChaos ? CHAOS_SPIN : 0) + (afterBlind ? BLIND_REVEAL[afterBlind.last ? 'last' : 'card'] : 0));
 }
 
 function botStep(room) {
