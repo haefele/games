@@ -3235,7 +3235,7 @@ function poke(to, from) {
 // hit on every screen. A card flung into a seat counts too ('card').
 // What is picked in the wheel (the finger included) is what a plain tap on a seat does from then on.
 
-const THROWABLES = { tomato: '🍅', egg: '🥚', poop: '💩', rose: '🌹', beer: '🍺' };
+const THROWABLES = { tomato: '🍅', egg: '🥚', poop: '💩', rose: '🌹', beer: '🍺', octopus: '🐙' };
 const WHEEL = { poke: '👉', ...THROWABLES };
 let tapKind = WHEEL[localStorage.getItem('shithead-tap')] ? localStorage.getItem('shithead-tap') : 'poke';
 
@@ -3291,7 +3291,7 @@ function openThrowWheel(seat) {
   const el = document.createElement('div');
   el.className = 'throw-wheel';
   // below the seat, kept on screen
-  const x = Math.min(Math.max(r.left + r.width / 2, 140), innerWidth - 140);
+  const x = Math.min(Math.max(r.left + r.width / 2, 160), innerWidth - 160);
   el.style.cssText = `left:${x}px;top:${r.bottom + 8}px`;
   el.innerHTML = Object.entries(WHEEL)
     .map(([kind, emoji], i) => `<button data-kind="${kind}" class="${kind === tapKind ? 'on' : ''}" style="--i:${i}" aria-label="${kind}">${emoji}</button>`)
@@ -3346,7 +3346,7 @@ function throwAt(to, from, kind) {
 }
 
 // What a throw does where it lands: a splat that stays on the seat for a moment, bits, a sound.
-const SPLATS = { tomato: '#d7263d', egg: '#ffd84a', poop: '#6b3d1c' };
+const SPLATS = { tomato: '#d7263d', egg: '#ffd84a', poop: '#6b3d1c', octopus: '#1e1433' }; // the octopus leaves ink
 
 function seatHit(to, kind, at) {
   const me = to === state.you;
@@ -3365,6 +3365,7 @@ function seatHit(to, kind, at) {
     noiseBurst(0.16, me ? 0.5 : 0.25, 700, 0.7, 'lowpass');
     if (kind === 'egg') crack(0.03, me ? 0.35 : 0.18);
     if (kind === 'poop') sweep(140, 70, 0.35, 'sawtooth', 0.06, 0.1);
+    if (kind === 'octopus') [0, 0.12, 0.24].forEach((d) => sweep(300, 900, 0.08, 'sine', me ? 0.2 : 0.1, 0.1 + d)); // blub blub blub
   } else if (kind === 'rose') {
     burst(at.x, at.y, ['🌹', '💕', '💖'], 8, 60);
     [1047, 1319, 1568].forEach((f, i) => blip(f, 0.4, 'sine', i * 0.08, 0.08));

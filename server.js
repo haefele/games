@@ -168,7 +168,7 @@ const CHAOS_SPIN = 2600; // the chaos wheel spins and its effect plays out (whee
 // a blind card that may not fit is held up and revealed slowly (blindReveal in public/app.js)
 const BLIND_REVEAL = { card: 2300, last: 3100 };
 // what can be thrown at someone's seat; 'card' is a flung card bouncing off it
-const THROWABLES = ['tomato', 'egg', 'poop', 'rose', 'beer', 'card'];
+const THROWABLES = ['tomato', 'egg', 'poop', 'rose', 'beer', 'octopus', 'card'];
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 function newCode() {
