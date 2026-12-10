@@ -199,11 +199,13 @@ function pauseForChaos(room, game, effect) {
   const pickup = move?.kind === 'pickup' ? (move.cards?.length ? 950 : 150) + (Math.min(move.count, 18) - 1) * 45 + 550 : 0;
   const lead = Math.max(burn, slot, pickup, move ? 850 : 0);
   // Time for the last moving card or seat reaction in chaosEffect (public/app.js).
-  const motion = { reverse: 1150, handswap: 2000, inverted: 1150, robin: 1650, xray: 1300,
-    secret: 1600, curse: 1500, soulswap: 1400, tornado: 2050, skip: 2100 }[effect];
+  const motion = { reverse: 1300, handswap: 2000, inverted: 1150, robin: 1650, xray: 1300,
+    secret: 1600, curse: 1500, soulswap: 1600, tornado: 2050, skip: 2100 }[effect];
+  // Extra read time for effects whose quip names people; the result banner stays up through motion too.
+  const announce = { robin: 1200, soulswap: 1200, handswap: 1100 }[effect] ?? 900;
   // Capture a separate, already redacted view for each player before the wheel moves any cards.
   const before = new Map(room.players.filter((p) => !p.bot).map((p) => [p.id, structuredClone(game.view(p.id))]));
-  const timing = { lead, spin: 1450, announce: 850, motion, settle: effect === 'inverted' ? 750 : 250 };
+  const timing = { lead, spin: 1450, announce, motion, settle: effect === 'inverted' ? 750 : 250 };
   const pause = room.chaosPause = { game, before, timing };
   setTimeout(() => {
     if (rooms.get(room.code) !== room || room.chaosPause !== pause || room.game !== game) return;

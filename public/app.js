@@ -2506,6 +2506,7 @@ function chaosWheel(show) {
   const k = names.indexOf(chaos.effect);
   const seg = 360 / names.length;
   document.querySelectorAll('.chaos-wheel').forEach((old) => old.remove());
+  clearChaosMarks();
   const el = show.el = document.createElement('div');
   el.className = 'slot-machine chaos-wheel';
   const spinTime = spin - 50; // leave two frames for the cabinet to enter before the transition starts
@@ -2534,6 +2535,7 @@ function chaosWheel(show) {
     [392, 523, 659, 523, 784].forEach((f, i) => blip(f, 0.22, 'sawtooth', i * 0.08, 0.1));
     navigator.vibrate?.([40, 30, 80]);
   }, spin);
+  // Keep the result banner up while the table moves, so text and motion stay linked.
   setTimeout(() => {
     if (currentChaos() !== show) return;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2543,15 +2545,20 @@ function chaosWheel(show) {
     if (chaos.effect === 'curse') lastPlay = null;
     if (reduced) show.before = null;
     else show.sweepingPile = chaos.effect === 'curse';
-    el.classList.add('out');
-    setTimeout(() => el.remove(), 450);
+    el.classList.add('explaining');
     render();
-    if (!reduced) chaosEffect(chaos, pile);
+    if (!reduced) {
+      markChaosSeats(chaos);
+      chaosEffect(chaos, pile);
+    }
   }, spin + announce);
   setTimeout(() => {
     if (currentChaos() !== show) return;
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 450);
     show.before = null;
     show.sweepingPile = false;
+    clearChaosMarks();
     render();
   }, spin + announce + motion);
   setTimeout(() => {
@@ -2561,12 +2568,61 @@ function chaosWheel(show) {
   }, spin + announce + motion + show.settle);
 }
 
+// Who the effect hits: glow their seat and pin a short name so the motion has a subject.
+function chaosTargets(chaos) {
+  const alive = () => (state.game?.players ?? []).filter((p) => !p.place && !p.left).map((p) => p.id);
+  if (chaos.effect === 'handswap') return chaos.ring ?? [];
+  if (chaos.effect === 'robin') return [chaos.from, chaos.to].filter(Boolean);
+  if (chaos.effect === 'secret' || chaos.effect === 'curse') return [chaos.to].filter(Boolean);
+  if (chaos.effect === 'soulswap') return [chaos.a, chaos.b].filter(Boolean);
+  if (chaos.effect === 'skip') return [chaos.skipped].filter(Boolean);
+  if (chaos.effect === 'tornado') return alive();
+  if (chaos.effect === 'xray') return alive().filter((id) => id !== state.you);
+  return [];
+}
+
+function markChaosSeats(chaos) {
+  clearChaosMarks();
+  for (const id of chaosTargets(chaos)) {
+    const seat = seatEl(id);
+    if (!seat) continue;
+    seat.classList.add('chaos-target');
+    if (chaos.effect === 'soulswap') seat.classList.add('chaos-soul');
+    const tag = document.createElement('div');
+    tag.className = 'chaos-tag';
+    tag.textContent = id === state.you ? 'Du' : (state.players.find((p) => p.id === id)?.name ?? '?');
+    seat.append(tag);
+    if (chaos.effect === 'soulswap') {
+      const mark = document.createElement('div');
+      mark.className = 'chaos-swap-mark';
+      mark.textContent = '⇄';
+      seat.append(mark);
+    }
+  }
+}
+
+function clearChaosMarks() {
+  document.querySelectorAll('.chaos-target').forEach((el) => el.classList.remove('chaos-target', 'chaos-soul'));
+  document.querySelectorAll('.chaos-tag, .chaos-swap-mark, .handswap-arrow, .tornado-vortex, .reverse-cue').forEach((el) => el.remove());
+}
+
 // What the wheel did, shown on the table: cards fly between seats, the table turns around.
 function chaosEffect(chaos, heldPile) {
   const game = app.querySelector('.game');
   if (!game) return;
   const pile = centerOf(app.querySelector('.pile'));
   if (chaos.effect === 'reverse') {
+    // The dir-ring is the real signal; the seat flip is only a supporting flourish.
+    const ring = app.querySelector('.dir-ring');
+    if (ring) restartClass(ring, 'dir-flash', 1200);
+    if (pile) {
+      const cue = document.createElement('div');
+      cue.className = 'reverse-cue';
+      cue.textContent = '🔄';
+      cue.style.cssText = `left:${pile.x}px;top:${pile.y}px`;
+      document.body.append(cue);
+      setTimeout(() => cue.remove(), 1200);
+    }
     restartClass(game, 'reverse-flip', 900);
     sweep(300, 900, 0.3, 'sawtooth', 0.12);
     sweep(900, 300, 0.3, 'sawtooth', 0.12, 0.3);
@@ -2583,8 +2639,10 @@ function chaosEffect(chaos, heldPile) {
     sweep(200, 2400, 1.1, 'sine', 0.12);
   }
   if (chaos.effect === 'handswap') {
+    // Hands walk the circle of play: arrows on the ring, then cards follow that path.
     const ring = chaos.ring ?? [];
-    ring.forEach((id, i) => flyCards(ring[(i - 1 + ring.length) % ring.length], id, 3, i * 90));
+    handswapArrows(ring);
+    ring.forEach((id, i) => flyCards(ring[(i - 1 + ring.length) % ring.length], id, 3, 180 + i * 100, 'hand-fly'));
     whoosh();
   }
   if (chaos.effect === 'robin') {
@@ -2635,8 +2693,9 @@ function chaosEffect(chaos, heldPile) {
     if (chaos.to === state.you) navigator.vibrate?.([200, 80, 200]);
   }
   if (chaos.effect === 'soulswap') {
-    flyCards(chaos.a, chaos.b, 4, 0);
-    flyCards(chaos.b, chaos.a, 4, 0);
+    // Two seats only, purple trails + ⇄ marks: not a full-table reshuffle.
+    flyCards(chaos.a, chaos.b, 4, 0, 'soul-fly');
+    flyCards(chaos.b, chaos.a, 4, 0, 'soul-fly');
     for (const id of [chaos.a, chaos.b]) {
       const seat = seatEl(id);
       if (seat) restartClass(seat, 'soul-spin', 900);
@@ -2645,19 +2704,26 @@ function chaosEffect(chaos, heldPile) {
     sweep(1600, 400, 0.4, 'sine', 0.15, 0.4);
   }
   if (chaos.effect === 'tornado' && pile) {
-    // every hand is sucked into the whirl over the pile and spat out again
+    // Whirl sits on the pile; hands get sucked in and spat out again — not a whole-table spin.
+    const vortex = document.createElement('div');
+    vortex.className = 'tornado-vortex';
+    vortex.innerHTML = '<span>🌪️</span>';
+    vortex.style.cssText = `left:${pile.x}px;top:${pile.y}px`;
+    document.body.append(vortex);
+    setTimeout(() => vortex.remove(), 2000);
     const hands = state.game.players.filter((p) => !p.place && !p.left && (p.id === state.you ? state.game.me?.hand.length : p.handCount));
     for (const p of hands) {
       const at = seatOf(p.id);
       if (!at) continue;
-      flyBetween(at, pile, 3, 0);
-      flyBetween(pile, at, 3, 750);
+      flyBetween(at, pile, 3, 0, 'tornado-fly');
+      flyBetween(pile, at, 3, 750, 'tornado-fly');
       setTimeout(() => {
         const seat = seatEl(p.id);
         if (seat) restartClass(seat, 'gulp', 500);
       }, 1500);
     }
-    restartClass(game, 'tornado', 1400);
+    const pileEl = app.querySelector('.pile');
+    if (pileEl) restartClass(pileEl, 'tornado-pile', 1400);
     noiseBurst(1.4, 0.12, 500, 0.5);
     whoosh();
   }
@@ -2679,31 +2745,49 @@ function chaosEffect(chaos, heldPile) {
   if (pile) burst(pile.x, pile.y, [CHAOS_FX[chaos.effect][0]], 8, 110);
 }
 
+// Arrows between seats so Handtausch reads as "everyone passes around", not a random reshuffle.
+function handswapArrows(ring) {
+  for (let i = 0; i < ring.length; i++) {
+    const from = seatOf(ring[i]);
+    const to = seatOf(ring[(i + 1) % ring.length]);
+    if (!from || !to) continue;
+    const tip = document.createElement('div');
+    tip.className = 'handswap-arrow';
+    tip.textContent = '➜';
+    const angle = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI;
+    tip.style.cssText = `left:${(from.x + to.x) / 2}px;top:${(from.y + to.y) / 2}px;--a:${angle}deg;--i:${i}`;
+    document.body.append(tip);
+    setTimeout(() => tip.remove(), 1800);
+  }
+}
+
 // A few card backs fly from one seat to another, and the receiver swallows them.
-function flyCards(fromId, toId, n, delay) {
+function flyCards(fromId, toId, n, delay, cls = '') {
   const from = seatOf(fromId);
   const to = seatOf(toId);
   if (!from || !to) return;
-  flyBetween(from, to, n, delay);
+  flyBetween(from, to, n, delay, cls);
   setTimeout(() => {
     const seat = seatEl(toId);
     if (seat) restartClass(seat, 'gulp', 500);
   }, delay + 650 + (n - 1) * 70);
 }
 
-function flyBetween(from, to, n, delay) {
+function flyBetween(from, to, n, delay, cls = '') {
   // Opposite flights bend to opposite sides, so a swap reads as two transfers.
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  const bend = 65 / Math.max(65, Math.hypot(dx, dy));
+  // Handtausch keeps a wide ring path; soul/tornado stay tighter on their story.
+  const bendScale = cls === 'hand-fly' ? 110 : cls === 'tornado-fly' ? 40 : 65;
+  const bend = bendScale / Math.max(bendScale, Math.hypot(dx, dy));
   const midX = (from.x + to.x) / 2 - dy * bend;
   const midY = (from.y + to.y) / 2 + dx * bend;
   for (let k = 0; k < n; k++) {
     const card = document.createElement('div');
-    card.className = 'fly-card';
+    card.className = `fly-card${cls ? ` ${cls}` : ''}`;
     card.innerHTML = cardHTML(null);
     document.body.append(card);
-    const spin = rand(-260, 260);
+    const spin = cls === 'tornado-fly' ? rand(-520, 520) : rand(-260, 260);
     const anim = card.animate(
       [
         { transform: `translate(${from.x}px, ${from.y}px) translate(-50%, -50%) scale(0.5)`, opacity: 0 },
@@ -2711,7 +2795,7 @@ function flyBetween(from, to, n, delay) {
         { transform: `translate(${midX}px, ${midY}px) translate(-50%, -50%) rotate(${spin / 2}deg) scale(0.8)` },
         { transform: `translate(${to.x + rand(-10, 10)}px, ${to.y}px) translate(-50%, -50%) rotate(${spin}deg) scale(0.45)`, opacity: 0.9 },
       ],
-      { duration: 650, delay: delay + k * 70, easing: 'cubic-bezier(0.3, 0, 0.3, 1)', fill: 'both' },
+      { duration: cls === 'tornado-fly' ? 700 : 650, delay: delay + k * 70, easing: 'cubic-bezier(0.3, 0, 0.3, 1)', fill: 'both' },
     );
     anim.onfinish = () => card.remove();
   }

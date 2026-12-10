@@ -4099,8 +4099,48 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
 .ccw .dir-ring::after { transform: translate(-50%, 55%); }
 .reverse-flip .dir-ring { animation-duration: 0.6s; }
 
+/* Richtungswechsel: make the ring the headline, not the 3D seat flip */
+.dir-ring.dir-flash {
+  animation: dir-flash 1.2s cubic-bezier(0.2, 0.9, 0.3, 1);
+  border-color: #ff4d6d;
+  border-width: 3px;
+  border-style: solid;
+  z-index: 2;
+}
+
+.dir-ring.dir-flash::before,
+.dir-ring.dir-flash::after {
+  font-size: calc(var(--cw) * 0.42);
+  color: #fff;
+  text-shadow: 0 0 12px #ff3c64, 0 0 4px #000;
+}
+
 @keyframes dir-spin {
   to { transform: rotate(360deg); }
+}
+
+@keyframes dir-flash {
+  0% { transform: scale(0.7); opacity: 0.4; filter: brightness(1); }
+  35% { transform: scale(1.35); opacity: 1; filter: brightness(1.4); }
+  100% { transform: scale(1); opacity: 1; filter: none; }
+}
+
+.reverse-cue {
+  position: fixed;
+  z-index: 67;
+  font-size: 52px;
+  line-height: 1;
+  pointer-events: none;
+  translate: -50% -50%;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
+  animation: reverse-cue 1.2s cubic-bezier(0.2, 1.3, 0.4, 1) forwards;
+}
+
+@keyframes reverse-cue {
+  0% { transform: scale(0.4) rotate(-90deg); opacity: 0; }
+  25% { transform: scale(1.25) rotate(20deg); opacity: 1; }
+  70% { transform: scale(1) rotate(0deg); opacity: 1; }
+  100% { transform: scale(0.7) rotate(0deg); opacity: 0; }
 }
 
 .game.reverse-flip .opp-row {
@@ -4202,6 +4242,34 @@ body[data-felt='yacht'] { --map: url('/scenes/yacht.webp'); }
 
 .chaos-wheel.landed .wheel-spinning { visibility: hidden; }
 
+/* After landing: shrink the wheel, keep the title readable while the table moves */
+.chaos-wheel.explaining .wheel-box {
+  width: calc(var(--sh) * 1.05);
+  height: calc(var(--sh) * 1.05);
+  opacity: 0.55;
+  transition: width 0.35s, height 0.35s, opacity 0.35s;
+}
+
+.chaos-wheel.explaining .cabinet {
+  top: -36px;
+  gap: 8px;
+  box-shadow: 0 0 0 3px #6a0a2a, 0 0 50px rgba(255, 60, 120, 0.7), 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
+.chaos-wheel.explaining .slot-result {
+  font-size: 15px;
+}
+
+.chaos-wheel .slot-quip {
+  margin-top: 2px;
+  max-width: min(70vw, 280px);
+  color: #ffd0dc;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
+}
+
 .chaos-status {
   position: relative;
   z-index: 68; /* keep the result readable as cards fly across the table */
@@ -4225,6 +4293,139 @@ body:has(.chaos-wheel:not(.out)) .chaos-status .status-text { opacity: 0; }
   background: linear-gradient(180deg, #3a0d4a, #12031a);
   border-color: #ff4d6d;
   box-shadow: 0 0 0 3px #6a0a2a, 0 0 40px rgba(255, 60, 120, 0.55), 0 20px 50px rgba(0, 0, 0, 0.6);
+  transition: top 0.35s ease;
+}
+
+/* Who is affected: outline + name tag on the seat */
+.opp.chaos-target,
+.mine.chaos-target {
+  position: relative;
+  outline: 2px solid #ffd84a;
+  outline-offset: 3px;
+  box-shadow: 0 0 22px rgba(255, 216, 74, 0.45);
+  z-index: 3;
+}
+
+.opp.chaos-soul,
+.mine.chaos-soul {
+  outline-color: #c9a0ff;
+  box-shadow: 0 0 26px rgba(160, 80, 255, 0.55);
+}
+
+.chaos-tag {
+  position: absolute;
+  left: 50%;
+  top: -10px;
+  z-index: 4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #1a0a12;
+  border: 1px solid #ffd84a;
+  color: #fff3c4;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  animation: pop-in 0.35s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+.chaos-soul .chaos-tag {
+  border-color: #c9a0ff;
+}
+
+.chaos-swap-mark {
+  position: absolute;
+  right: -6px;
+  top: 50%;
+  z-index: 4;
+  font-size: 28px;
+  line-height: 1;
+  pointer-events: none;
+  transform: translateY(-50%);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  animation: pop-in 0.4s cubic-bezier(0.2, 1.6, 0.4, 1) 0.1s both;
+}
+
+.mine.chaos-target .chaos-tag {
+  top: auto;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+}
+
+.handswap-arrow {
+  position: fixed;
+  z-index: 66;
+  font-size: 22px;
+  line-height: 1;
+  color: #7dffb0;
+  pointer-events: none;
+  translate: -50% -50%;
+  transform: rotate(var(--a));
+  text-shadow: 0 0 8px #1f9d55, 0 1px 3px #000;
+  animation: handswap-arrow 1.6s ease-out calc(var(--i) * 0.05s) both;
+}
+
+@keyframes handswap-arrow {
+  0% { opacity: 0; scale: 0.5; }
+  20% { opacity: 1; scale: 1.15; }
+  75% { opacity: 1; scale: 1; }
+  100% { opacity: 0; scale: 0.9; }
+}
+
+.fly-card.hand-fly {
+  filter: drop-shadow(0 0 6px rgba(80, 255, 160, 0.85));
+}
+
+.fly-card.soul-fly {
+  filter: drop-shadow(0 0 8px rgba(180, 100, 255, 0.95));
+}
+
+.fly-card.tornado-fly {
+  filter: drop-shadow(0 0 6px rgba(255, 200, 80, 0.9));
+}
+
+.tornado-vortex {
+  position: fixed;
+  z-index: 66;
+  width: 90px;
+  height: 90px;
+  pointer-events: none;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 200, 80, 0.35), transparent 70%);
+  box-shadow: 0 0 30px rgba(255, 170, 0, 0.4);
+  animation: tornado-vortex 2s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.tornado-vortex span {
+  font-size: 42px;
+  line-height: 1;
+  animation: tornado-spin 0.55s linear infinite;
+}
+
+@keyframes tornado-vortex {
+  0% { transform: scale(0.3); opacity: 0; }
+  15% { transform: scale(1.15); opacity: 1; }
+  75% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.6); opacity: 0; }
+}
+
+@keyframes tornado-spin {
+  to { transform: rotate(360deg); }
+}
+
+.pile.tornado-pile {
+  animation: tornado-pile 1.4s cubic-bezier(0.5, 0, 0.3, 1);
+}
+
+@keyframes tornado-pile {
+  30% { transform: rotate(25deg) scale(0.92); }
+  60% { transform: rotate(-20deg) scale(1.06); }
+  to { transform: none; }
 }
 
 .wheel-box {
@@ -4285,16 +4486,6 @@ body:has(.chaos-wheel:not(.out)) .chaos-status .status-text { opacity: 0; }
 @keyframes soul-spin {
   50% { filter: hue-rotate(180deg) brightness(1.3); }
   to { transform: perspective(700px) rotateY(360deg); }
-}
-
-/* tornado: the table whirls */
-.game.tornado .table {
-  animation: tornado 1.4s cubic-bezier(0.5, 0, 0.3, 1);
-}
-
-@keyframes tornado {
-  40% { transform: rotate(200deg) scale(0.75); filter: blur(1px); }
-  to { transform: rotate(360deg); }
 }
 
 /* skip: a big stop sign is stamped on the skipped seat */
