@@ -32,10 +32,9 @@ let selected = new Set();
 let swapPick = null; // { zone: 'hand' | 'up', id }
 let sheet = null; // 'menu' | 'rules' | 'stats'
 let matchHistory = []; // finished rounds, oldest first: in a room those everyone here played together, else all of mine
-let seen = { round: null, seq: 0, burn: 0, slot: 0, chaos: 0 };
+let seen = { code: null, round: null, seq: 0, burn: 0, slot: 0, chaos: 0 };
 let slotPending = null;
-let chaosPending = null;
-let cursed = null; // the pile the chaos wheel's curse takes away, still shown while the wheel spins
+let chaosShow = null;
 let shinySeen = new Set();
 let ceremonyPending = false;
 let finalePending = false;
@@ -94,6 +93,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function send(msg) {
+  if ((msg.t === 'play' || msg.t === 'pickup') && chaosBusy()) return;
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   else toast('Keine Verbindung – einen Moment…', 'error');
 }
@@ -169,7 +169,7 @@ function onState(msg) {
   // A blind card that might not fit is revealed first; until then the table stays as it was,
   // so neither the pile nor anyone's cards give the result away.
   if (heldStates) return void heldStates.push(msg);
-  const flip = state && msg.round === seen.round && msg.game?.log.find((e) => e.seq > seen.seq && e.seq > (seen.blind ?? 0) && e.blind && e.odds < 1);
+  const flip = state && msg.code === seen.code && msg.round === seen.round && msg.game?.log.find((e) => e.seq > seen.seq && e.seq > (seen.blind ?? 0) && e.blind && e.odds < 1);
   if (flip) {
     seen.blind = flip.seq;
     heldStates = [msg];
@@ -201,15 +201,14 @@ function onState(msg) {
   const g = msg.game;
   if (g) {
     const maxSeq = g.log.at(-1)?.seq ?? 0;
-    if (seen.round !== msg.round) {
+    if (seen.round !== msg.round || seen.code !== msg.code) {
       // Fresh page load: don't replay old events. New round: show everything.
       const fresh = !prev;
-      seen = { round: msg.round, seq: fresh ? maxSeq : 0, burn: fresh ? (g.lastBurn?.seq ?? 0) : 0, slot: fresh ? (g.slot?.seq ?? 0) : 0, chaos: fresh ? (g.chaos?.seq ?? 0) : 0 };
+      seen = { code: msg.code, round: msg.round, seq: fresh ? maxSeq : 0, burn: fresh ? (g.lastBurn?.seq ?? 0) : 0, slot: fresh ? (g.slot?.seq ?? 0) : 0, chaos: fresh ? (g.chaos?.seq ?? 0) : 0 };
       setFelt(g.felt);
       const crowned = !fresh && msg.players.find((p) => p.id === msg.lastShithead);
       if (crowned) toast(`💩 ${crowned.name} trägt die Krone der Schande`, 'pickup');
       shinySeen = new Set();
-      cursed = null;
       prevPileIds = new Set(fresh ? g.pile.map((c) => c.id) : []);
     }
     // Moves are shown by animations, not text; a burn first drops a bomb on the pile.
@@ -217,7 +216,7 @@ function onState(msg) {
     const fuse = newBurn ? fuseTime(newBurn.kind) : 0;
     for (const entry of g.log) {
       if (entry.seq <= seen.seq) continue;
-      if (entry.kind === 'play') pendingMoves.push({ ...entry, next: g.turn, burned: !!newBurn });
+      if (entry.kind === 'play') pendingMoves.push({ ...entry, next: msg.chaosPause?.before?.turn ?? g.turn, burned: !!newBurn });
       else if (entry.kind === 'pickup') pendingMoves.push({ ...entry, pile: prev?.game?.pile ?? [] });
       else if (entry.kind === 'finish') pendingMoves.push(entry);
       else if (!['burn', 'over', 'start', 'chaos'].includes(entry.kind)) toast(entry.text, entry.kind);
@@ -237,18 +236,24 @@ function onState(msg) {
     }
     if (g.chaos && g.chaos.seq > seen.chaos) {
       seen.chaos = g.chaos.seq;
-      chaosPending = g.chaos;
-      if (g.chaos.effect === 'curse') cursed = g.chaos.cards;
+      if (msg.chaosPause?.before) {
+        selected.clear();
+        const show = chaosShow = { code: msg.code, round: msg.round, chaos: g.chaos, ...msg.chaosPause };
+        setTimeout(() => {
+          if (currentChaos() === show) chaosWheel(show);
+        }, show.lead);
+      }
     }
     if (g.phase === 'over' && prev?.game?.phase === 'play' && prev.round === msg.round) ceremonyPending = finalePending = true;
-    for (const c of [...(g.me?.hand ?? []), ...(g.me?.up ?? [])]) {
+    const shownMe = currentChaos()?.before?.me ?? g.me;
+    for (const c of [...(shownMe?.hand ?? []), ...(shownMe?.up ?? [])]) {
       if (!c.shiny || shinySeen.has(c.id)) continue;
       shinySeen.add(c.id);
       if (!prev || caught.includes(`${c.rank}${c.suit}`)) continue; // no fanfare for cards held before a reload
       toast(`✨ Shiny-Karte: ${rankName(c.rank)}${SUITS[c.suit]}!`, 'finish');
       [1568, 2093, 2637, 3136].forEach((f, i) => blip(f, 0.35, 'sine', i * 0.07, 0.12));
     }
-    if (g.turn === msg.you && prev?.game?.turn !== msg.you) navigator.vibrate?.(60);
+    if (!chaosBusy() && g.turn === msg.you && (prev?.game?.turn !== msg.you || prev?.chaosPause)) navigator.vibrate?.(60);
     const me = g.me;
     const valid = new Set(me?.playable ?? []);
     selected = new Set([...selected].filter((id) => valid.has(id)));
@@ -334,6 +339,10 @@ function morphChildren(from, to) {
 }
 
 function render() {
+  if (chaosShow && !currentChaos()) {
+    chaosShow.el?.remove();
+    chaosShow = null;
+  }
   const keep = {};
   for (const el of app.querySelectorAll('input[id]')) keep[el.id] = el.value;
   let html;
@@ -373,13 +382,6 @@ function render() {
     const slot = slotPending;
     slotPending = null;
     slotMachine(slot);
-  }
-  if (chaosPending) {
-    // the wheel waits for an ace's slot machine and a falling bomb, it shares their spot
-    const chaos = chaosPending;
-    chaosPending = null;
-    const wait = Math.max(document.querySelector('.slot-machine:not(.chaos-wheel)') ? 2900 : 0, burning ? burning.boomAt - Date.now() + 600 : 0);
-    setTimeout(() => chaosWheel(chaos), wait);
   }
 }
 
@@ -498,7 +500,7 @@ function opponentHTML(p, g) {
   const hand = Array.isArray(p.hand) // ...or the chaos wheel gave everyone X-ray eyes
     ? `<span class="opp-cards">${sortCards(p.hand).map((c) => `<span class="hc">${cardHTML(c)}</span>`).join('')}</span>`
     : `${cardHTML(null, 'mini-back')}<b>${p.handCount}</b>`;
-  return `<div class="opp ${g.turn === p.id ? 'turn' : ''} ${online ? '' : 'offline'} ${p.place || p.left ? 'done' : ''}" data-pid="${p.id}" data-act="poke" data-id="${p.id}">
+  return `<div class="opp ${!chaosBusy() && g.turn === p.id ? 'turn' : ''} ${online ? '' : 'offline'} ${p.place || p.left ? 'done' : ''}" data-pid="${p.id}" data-act="poke" data-id="${p.id}">
     <div class="opp-head"><i class="dot"></i><span class="opp-name">${p.bot ? '🤖 ' : ''}${esc(p.name)}</span>${p.id === state.lastShithead ? '<span class="shame-crown" title="Shithead der letzten Runde">💩</span>' : ''}</div>
     <div class="opp-table">${slotsHTML(open ? p.down : p.downSlots.map((slot) => ({ slot })), p.up, { open })}</div>
     <div class="opp-foot"><span class="opp-hand">${hand}</span>${badge}</div>
@@ -509,7 +511,7 @@ function pileHTML(g) {
   // Cards of the same rank on top are fanned out so several cards played together are visible.
   // While the bomb is falling, the doomed cards are still lying there.
   const waiting = burning && Date.now() < burning.boomAt;
-  const shown = [...(waiting ? burning.cards : []), ...(cursed ?? []), ...g.pile];
+  const shown = [...(waiting ? burning.cards : []), ...g.pile];
   let run = 0;
   while (run < shown.length && shown[shown.length - 1 - run].rank === shown.at(-1).rank) run++;
   // what counts towards four of a kind: the same rank on top, looking through 7s (as in game.js)
@@ -570,11 +572,15 @@ function sortCards(cards) {
 }
 
 function gameHTML() {
-  const g = state.game;
+  const show = currentChaos();
+  const waiting = chaosBusy();
+  const g = show?.before ?? state.game;
   const me = g.me;
-  const myTurn = g.phase === 'play' && g.turn === state.you && me;
+  const myTurn = !waiting && g.phase === 'play' && g.turn === state.you && me;
   const playable = new Set(me?.playable ?? []);
-  const status = statusText(g, me);
+  const status = waiting
+    ? { text: show?.result ?? '🎡 Chaos-Rad', sub: show?.detail ?? 'Zug pausiert …' }
+    : statusText(g, me);
   const swapping = g.phase === 'swap' && me && !me.ready;
   // after a round everyone stays at the table, cards open, and can keep fiddling; the host deals again
   const over = g.phase === 'over' && !finalePending && !bombBusy() && !finaleBusy()
@@ -628,9 +634,9 @@ function gameHTML() {
         <div class="deck">${g.deckCount ? cardHTML(null, 'stacked') : '<div class="card placeholder">leer</div>'}</div>
         <div class="pile-info">${g.deckCount} im Talon</div>
       </div>
-      ${pileHTML(g)}
+      ${pileHTML(show?.sweepingPile ? { ...g, pile: [], pileCount: 0 } : g)}
     </section>
-    <div class="status ${status.mine ? 'mine-turn' : ''}"><div class="status-text">${status.text}</div>${status.sub ? `<div class="status-sub">${status.sub}</div>` : ''}</div>
+    <div class="status ${waiting ? 'chaos-status' : status.mine ? 'mine-turn' : ''}" ${g.extreme ? 'role="status"' : ''}><div class="status-text">${status.text}</div>${status.sub ? `<div class="status-sub">${status.sub}</div>` : ''}</div>
     ${mine}
     ${!me && over ? `<div class="actions">${over}</div>` : ''}
   </div>`;
@@ -876,7 +882,7 @@ app.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('[data-act="card"]');
   const g = state?.game;
   const me = g?.me;
-  if (!el || !me || drag || e.button > 0) return;
+  if (!el || !me || drag || chaosBusy() || e.button > 0) return;
   const zone = el.dataset.zone;
   const id = Number(el.dataset.id);
   if ([...ghosts].some((gh) => gh.ids.includes(id))) return; // it is still flying around the table
@@ -1191,7 +1197,7 @@ function boomerang(gh, dt, now) {
 function playableNow(ids) {
   const g = state?.game;
   const me = g?.me;
-  return !!me && g.phase === 'play' && g.turn === state.you && ids.every((id) => me.playable.includes(id));
+  return !!me && !chaosBusy() && g.phase === 'play' && g.turn === state.you && ids.every((id) => me.playable.includes(id));
 }
 
 // My turn came while I hold a card or it flies around: the held one can now be dropped on the
@@ -1322,6 +1328,7 @@ function flushPlay() {
 
 // Plays my cards. `from` is where they leave my fingers; without it they start in my hand.
 function playCards(ids, from) {
+  if (chaosBusy()) return;
   if (pendingPlay) {
     // tapped "play" while thrown cards lie on the pile: they all go together
     pendingPlay.ids.push(...ids.filter((id) => !pendingPlay.ids.includes(id)));
@@ -1507,7 +1514,7 @@ function tapCard(zone, id, el) {
     swapPick = swapPick?.id === id ? null : { zone, id };
     return render();
   }
-  if (g.phase !== 'play' || g.turn !== state.you) return;
+  if (chaosBusy() || g.phase !== 'play' || g.turn !== state.you) return;
   if (zone !== me.zone) {
     if (zone !== 'down' || me.zone !== 'down') toast(me.zone === 'hand' ? 'Erst die Handkarten spielen' : 'Erst die offenen Karten spielen', 'error');
     return;
@@ -2470,28 +2477,39 @@ function placeInGap(el) {
 // ---------- Extreme mode: the chaos wheel ----------
 // Same order as CHAOS in game.js; the wheel shows every effect, it lands on the one the server chose.
 const CHAOS_FX = {
-  reverse: ['🔄', 'Richtungswechsel!', 'Andersrum, ihr Schnecken'],
-  handswap: ['🤝', 'Handtausch!', 'Was deins war, ist jetzt seins'],
+  reverse: ['🔄', 'Richtungswechsel!', 'Die Spielrichtung dreht sich um'],
+  handswap: ['🤝', 'Handtausch!', 'Jede Hand wandert zum nächsten Platz'],
   inverted: ['🙃', 'Verkehrte Welt!', 'Eine Runde: gleich oder niedriger'],
-  robin: ['🏹', 'Robin Hood!', 'Die Reichen zahlen'],
+  robin: ['🏹', 'Robin Hood!', (c) => `${who(c.from, 'Du')} → ${who(c.to, 'du')}: 2 Handkarten`],
   xray: ['👀', 'Röntgenblick!', 'Eine Runde lang alles offen'],
   secret: ['🎁', 'Geheimkarte!', (c) => `Eine verdeckte mehr für ${who(c.to, 'dich')}`],
   curse: ['☠️', 'Fluch!', (c) => `Der Stapel geht an ${who(c.to, 'dich')}`],
-  soulswap: ['🔀', 'Seelentausch!', (c) => `${who(c.a, 'Du')} ⇄ ${who(c.b, 'du')}: alles getauscht`],
+  soulswap: ['🔀', 'Seelentausch!', (c) => `${who(c.a, 'Du')} ⇄ ${who(c.b, 'du')}: alle Karten`],
   tornado: ['🌪️', 'Tornado!', 'Alle Handkarten neu gemischt'],
   skip: ['⛔', 'Aussetzen!', (c) => (c.skipped === state.you ? 'Du musst aussetzen' : `${who(c.skipped)} muss aussetzen`)],
 };
 const WHEEL_COLORS = ['#ff3c64', '#ffaa00', '#7b2ff7', '#1f9d55', '#1e5eff', '#e83e8c', '#14a3b8', '#fd7e14', '#6f42c1', '#20c997'];
 const who = (id, me) => (id === state.you ? me : esc(state.players.find((p) => p.id === id)?.name ?? '?'));
-const CHAOS_SPIN_S = 1.4; // the bots wait for it (CHAOS_SPIN in server.js)
 
-function chaosWheel(chaos) {
+function currentChaos() {
+  if (chaosShow && state?.code === chaosShow.code && state.round === chaosShow.round &&
+      state.game?.phase === 'play' && state.game.chaos?.seq === chaosShow.chaos.seq) return chaosShow;
+}
+
+function chaosBusy() {
+  return !!(state?.chaosPause || currentChaos() || heldStates?.at(-1)?.chaosPause);
+}
+
+function chaosWheel(show) {
+  const { chaos, spin, announce, motion } = show;
   const names = Object.keys(CHAOS_FX);
   const k = names.indexOf(chaos.effect);
   const seg = 360 / names.length;
   document.querySelectorAll('.chaos-wheel').forEach((old) => old.remove());
-  const el = document.createElement('div');
+  const el = show.el = document.createElement('div');
   el.className = 'slot-machine chaos-wheel';
+  const spinTime = spin - 50; // leave two frames for the cabinet to enter before the transition starts
+  el.style.setProperty('--spin', `${spinTime}ms`);
   placeInGap(el);
   const [icon, title, quip] = CHAOS_FX[chaos.effect];
   const sub = typeof quip === 'function' ? quip(chaos) : quip;
@@ -2501,6 +2519,7 @@ function chaosWheel(chaos) {
       ${names.map((n, i) => `<span style="--a:${(i + 0.5) * seg}deg">${CHAOS_FX[n][0]}</span>`).join('')}
     </div><i class="wheel-pin"></i></div>
     <div class="slot-text">
+      <div class="wheel-spinning">🎡 Chaos-Rad</div>
       <div class="slot-result">${icon} ${title}</div>
       <div class="slot-quip">${sub}</div>
     </div>
@@ -2508,21 +2527,42 @@ function chaosWheel(chaos) {
   document.body.append(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('spin')));
   // the clicks of the pin slow down with the wheel
-  for (let t = 0, step = 0.04; t < CHAOS_SPIN_S; t += step, step *= 1.09) blip(1100, 0.02, 'square', t, 0.05);
+  for (let t = 0, step = 0.04; t < spinTime / 1000; t += step, step *= 1.09) blip(1100, 0.02, 'square', t, 0.05);
   setTimeout(() => {
+    if (currentChaos() !== show) return;
     el.classList.add('landed');
     [392, 523, 659, 523, 784].forEach((f, i) => blip(f, 0.22, 'sawtooth', i * 0.08, 0.1));
     navigator.vibrate?.([40, 30, 80]);
-    chaosEffect(chaos);
-  }, CHAOS_SPIN_S * 1000);
-  setTimeout(() => el.classList.add('out'), CHAOS_SPIN_S * 1000 + 3500);
-  setTimeout(() => el.remove(), CHAOS_SPIN_S * 1000 + 3900);
+  }, spin);
+  setTimeout(() => {
+    if (currentChaos() !== show) return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const pile = show.before.pile;
+    show.result = `${icon} ${title}`;
+    show.detail = sub;
+    if (chaos.effect === 'curse') lastPlay = null;
+    if (reduced) show.before = null;
+    else show.sweepingPile = chaos.effect === 'curse';
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 450);
+    render();
+    if (!reduced) chaosEffect(chaos, pile);
+  }, spin + announce);
+  setTimeout(() => {
+    if (currentChaos() !== show) return;
+    show.before = null;
+    show.sweepingPile = false;
+    render();
+  }, spin + announce + motion);
+  setTimeout(() => {
+    if (currentChaos() !== show) return;
+    chaosShow = null;
+    render();
+  }, spin + announce + motion + show.settle);
 }
 
 // What the wheel did, shown on the table: cards fly between seats, the table turns around.
-function chaosEffect(chaos) {
-  const held = cursed;
-  cursed = null;
+function chaosEffect(chaos, heldPile) {
   const game = app.querySelector('.game');
   if (!game) return;
   const pile = centerOf(app.querySelector('.pile'));
@@ -2588,9 +2628,7 @@ function chaosEffect(chaos) {
   }
   if (chaos.effect === 'curse') {
     // the pile that stayed on the table during the spin is sucked into the victim's hand
-    render();
-    lastPlay = null;
-    if (held?.length) animatePickup({ by: chaos.to, count: chaos.count, pile: held });
+    animatePickup({ by: chaos.to, count: chaos.count, pile: heldPile });
     const to = seatOf(chaos.to);
     if (to) setTimeout(() => burst(to.x, to.y, ['☠️', '💀'], 10, 90), 500);
     sweep(220, 55, 1.1, 'sawtooth', 0.18);
@@ -2654,6 +2692,12 @@ function flyCards(fromId, toId, n, delay) {
 }
 
 function flyBetween(from, to, n, delay) {
+  // Opposite flights bend to opposite sides, so a swap reads as two transfers.
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const bend = 65 / Math.max(65, Math.hypot(dx, dy));
+  const midX = (from.x + to.x) / 2 - dy * bend;
+  const midY = (from.y + to.y) / 2 + dx * bend;
   for (let k = 0; k < n; k++) {
     const card = document.createElement('div');
     card.className = 'fly-card';
@@ -2664,7 +2708,7 @@ function flyBetween(from, to, n, delay) {
       [
         { transform: `translate(${from.x}px, ${from.y}px) translate(-50%, -50%) scale(0.5)`, opacity: 0 },
         { opacity: 1, offset: 0.15 },
-        { transform: `translate(${(from.x + to.x) / 2}px, ${Math.min(from.y, to.y) - 60}px) translate(-50%, -50%) rotate(${spin / 2}deg) scale(0.8)` },
+        { transform: `translate(${midX}px, ${midY}px) translate(-50%, -50%) rotate(${spin / 2}deg) scale(0.8)` },
         { transform: `translate(${to.x + rand(-10, 10)}px, ${to.y}px) translate(-50%, -50%) rotate(${spin}deg) scale(0.45)`, opacity: 0.9 },
       ],
       { duration: 650, delay: delay + k * 70, easing: 'cubic-bezier(0.3, 0, 0.3, 1)', fill: 'both' },

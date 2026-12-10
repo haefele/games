@@ -79,10 +79,11 @@ export function shuffle(cards, rng = Math.random) {
 
 export class Game {
   // starter: the last round's Shithead, who opens the next round
-  constructor(players, rng = Math.random, starter = null, { extreme = false } = {}) {
+  constructor(players, rng = Math.random, starter = null, { extreme = false, beforeChaos } = {}) {
     this.rng = rng;
     this.starter = starter;
     this.extreme = extreme;
+    this.beforeChaos = beforeChaos;
     this.dir = 1;
     this.inverted = 0; // turns left in the upside-down world
     this.xray = 0; // turns left with all hands open
@@ -463,6 +464,7 @@ export class Game {
     const pick = (list) => list[Math.floor(this.rng() * list.length)];
     effect ??= pick(options);
     const chaos = { effect };
+    this.beforeChaos?.(this, effect);
     if (effect === 'reverse') this.dir = -this.dir;
     if (effect === 'inverted') this.inverted = active.length;
     if (effect === 'xray') this.xray = active.length;
@@ -505,7 +507,6 @@ export class Game {
       const p = pick(active);
       chaos.to = p.id;
       chaos.count = this.pile.length;
-      chaos.cards = this.pile.slice(-6);
       p.hand.push(...this.pile);
       this.pile = [];
     }

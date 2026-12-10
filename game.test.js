@@ -540,7 +540,15 @@ test('extreme: the curse drops the whole pile on someone, soul swap swaps everyt
   const g = setup([{ hand: [3], up: [13], down: [5] }, { hand: [4, 4], up: [12], down: [6, 8] }], { pile: [9, 7, 2] });
   g.extreme = true;
   g.rng = () => 0.99; // always the last player
+  let shownBefore;
+  g.beforeChaos = (game, effect) => {
+    if (effect === 'curse') {
+      const { pile, me } = game.view('p1');
+      shownBefore = [pile.map((c) => c.rank), me.hand.map((c) => c.rank)];
+    }
+  };
   g.spinChaos('curse');
+  assert.deepEqual(shownBefore, [[9, 7, 2], [4, 4]]);
   assert.equal(g.pile.length, 0);
   assert.deepEqual(g.players[1].hand.map((x) => x.rank), [4, 4, 9, 7, 2]);
   assert.deepEqual([g.chaos.to, g.chaos.count], ['p1', 3]);

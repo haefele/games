@@ -166,7 +166,6 @@ const BOT_DELAY = 1500; // plus up to 0.8 s, so bots feel like people thinking
 // several 10s go off one by one (bombChain there); bots wait for it
 const BOMB_BUILDUP = { ten: 1800, four: 3200, mega: 3200 };
 const bombWait = (burn) => BOMB_BUILDUP[burn.kind] + (burn.bombs > 1 ? burn.bombs * 170 + 60 : 0);
-const CHAOS_SPIN = 2600; // the chaos wheel spins and its effect plays out (wheel in public/app.js)
 // a blind card that may not fit is held up and revealed slowly (blindReveal in public/app.js)
 const BLIND_REVEAL = { card: 2300, last: 3100 };
 // what can be thrown at someone's seat; 'card' is a flung card bouncing off it
@@ -191,11 +190,36 @@ function send(ws, msg) {
   if (ws?.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
+function pauseForChaos(room, game, effect) {
+  const since = room.gameSeq;
+  const move = game.log.findLast((e) => e.seq > since && (e.kind === 'play' || e.kind === 'pickup'));
+  const burn = game.lastBurn?.seq > since ? bombWait(game.lastBurn) + 1100 : 0;
+  const slot = game.slot?.seq > since ? Math.max(2900, 2600 + (game.slot.aces - 1) * 260) : 0;
+  const blind = game.lastBlind?.seq > since ? BLIND_REVEAL[game.lastBlind.last ? 'last' : 'card'] : 0;
+  const pickup = move?.kind === 'pickup' ? (move.cards?.length ? 950 : 150) + (Math.min(move.count, 18) - 1) * 45 + 550 : 0;
+  const lead = Math.max(burn, slot, pickup, move ? 850 : 0);
+  // Time for the last moving card or seat reaction in chaosEffect (public/app.js).
+  const motion = { reverse: 1150, handswap: 2000, inverted: 1150, robin: 1650, xray: 1300,
+    secret: 1600, curse: 1500, soulswap: 1400, tornado: 2050, skip: 2100 }[effect];
+  // Capture a separate, already redacted view for each player before the wheel moves any cards.
+  const before = new Map(room.players.filter((p) => !p.bot).map((p) => [p.id, structuredClone(game.view(p.id))]));
+  const timing = { lead, spin: 1450, announce: 850, motion, settle: effect === 'inverted' ? 750 : 250 };
+  const pause = room.chaosPause = { game, before, timing };
+  setTimeout(() => {
+    if (rooms.get(room.code) !== room || room.chaosPause !== pause || room.game !== game) return;
+    room.chaosPause = null;
+    broadcast(room);
+  }, blind + lead + timing.spin + timing.announce + motion + timing.settle);
+}
+
 function broadcast(room) {
   // The last round's Shithead wears the crown of shame until the next round ends.
   if (room.game?.phase === 'over' && room.game.shithead) room.lastShithead = room.game.shithead;
   // Every finished round goes into the database.
   const g = room.game;
+  room.gameSeq = g?.seq ?? 0;
+  if (room.chaosPause && (room.chaosPause.game !== g || g.phase !== 'play')) room.chaosPause = null;
+  const pause = room.chaosPause;
   catchShinies(room);
   if (g?.phase === 'over' && room.recorded !== room.round) {
     room.recorded = room.round;
@@ -207,8 +231,9 @@ function broadcast(room) {
   for (const p of room.players) {
     if (!p.ws) continue;
     const game = room.game?.view(p.id) ?? null;
-    if (game) {
-      for (const gp of game.players) {
+    const before = pause?.before.get(p.id);
+    for (const view of [game, before]) {
+      for (const gp of view?.players ?? []) {
         gp.bot = room.players.some((q) => q.id === gp.id && q.bot);
         gp.connected = online.has(gp.id) || gp.bot;
       }
@@ -223,6 +248,7 @@ function broadcast(room) {
       extreme: !!room.extreme,
       players: room.players.map((q) => ({ id: q.id, name: q.name, connected: !!q.ws || !!q.bot, bot: !!q.bot })),
       game,
+      ...(pause && { chaosPause: { ...pause.timing, before } }),
       ...personal(p.ws, humans),
     });
   }
@@ -237,27 +263,27 @@ function scheduleBots(room) {
   const burnSeq = g.lastBurn?.seq ?? 0;
   const afterBurn = burnSeq && burnSeq !== room.botBurnSeq ? g.lastBurn : null;
   room.botBurnSeq = burnSeq;
-  const chaosSeq = g.chaos?.seq ?? 0;
-  const afterChaos = chaosSeq && chaosSeq !== room.botChaosSeq;
-  room.botChaosSeq = chaosSeq;
   const blindSeq = g.lastBlind?.seq ?? 0;
   const afterBlind = blindSeq && blindSeq !== room.botBlindSeq ? g.lastBlind : null;
   room.botBlindSeq = blindSeq;
-  if (room.botTimer) return;
+  if (room.botTimer || room.chaosPause) return;
   const isBot = (id) => room.players.some((q) => q.id === id && q.bot);
   const due =
     g.phase === 'swap' ? g.players.some((p) => isBot(p.id) && !p.ready && !p.left) : g.phase === 'play' && isBot(g.turn);
   if (!due) return;
   room.botTimer = setTimeout(() => {
     room.botTimer = null;
-    if (rooms.get(room.code) !== room || !room.game) return;
+    if (rooms.get(room.code) !== room || room.game !== g || room.chaosPause) {
+      if (rooms.get(room.code) === room) scheduleBots(room);
+      return;
+    }
     try {
       botStep(room);
     } catch (err) {
       console.error('Bot-Fehler', err);
     }
     broadcast(room);
-  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? bombWait(afterBurn) : 0) + (afterChaos ? CHAOS_SPIN : 0) + (afterBlind ? BLIND_REVEAL[afterBlind.last ? 'last' : 'card'] : 0));
+  }, (g.phase === 'swap' ? BOT_DELAY * 2 : BOT_DELAY + Math.random() * 800) + (afterBurn ? bombWait(afterBurn) : 0) + (afterBlind ? BLIND_REVEAL[afterBlind.last ? 'last' : 'card'] : 0));
 }
 
 function botStep(room) {
@@ -354,6 +380,7 @@ function handle(ws, msg) {
   const isHost = room.hostId === player.id;
   const game = room.game;
   if (['swap', 'ready', 'play', 'pickup'].includes(msg.t) && !game) throw new Error('Kein Spiel aktiv');
+  if (room.chaosPause && (msg.t === 'play' || msg.t === 'pickup')) throw new Error('Warte, bis das Chaos-Rad fertig ist');
   switch (msg.t) {
     case 'start':
       // the host starts the first game; after that anyone can deal the next round, and when two
@@ -362,7 +389,10 @@ function handle(ws, msg) {
       if (game && game.phase !== 'over') return;
       if (room.players.length < 2) throw new Error('Mindestens 2 Spieler nötig');
       // new seats every round; the last Shithead opens it
-      room.game = new Game(shuffle([...room.players]), Math.random, room.lastShithead, { extreme: !!room.extreme });
+      room.game = new Game(shuffle([...room.players]), Math.random, room.lastShithead, {
+        extreme: !!room.extreme,
+        beforeChaos: (game, effect) => pauseForChaos(room, game, effect),
+      });
       room.round++;
       break;
     case 'extreme':
