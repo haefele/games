@@ -579,7 +579,7 @@ function gameHTML() {
   const myTurn = !waiting && g.phase === 'play' && g.turn === state.you && me;
   const playable = new Set(me?.playable ?? []);
   const status = waiting
-    ? { text: show?.result ?? '🎡 Chaos-Rad', sub: show?.detail ?? 'Zug pausiert …' }
+    ? { text: show?.result ?? '🎡 Chaos-Rad', sub: show?.detail ?? '' }
     : statusText(g, me);
   const swapping = g.phase === 'swap' && me && !me.ready;
   // after a round everyone stays at the table, cards open, and can keep fiddling; the host deals again
